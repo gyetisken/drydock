@@ -479,7 +479,7 @@ def _built(monkeypatch, retry_of: str):
     seen = {}
 
     class Fake:
-        def __init__(self, model="opus", max_turns=60, minutes=12.0):
+        def __init__(self, model="opus", max_turns=60, minutes=12.0, ceiling=0.0):
             seen["model"] = model
             seen["minutes"] = minutes
 

@@ -220,7 +220,7 @@ class TestTheInstructionsNameRealThings:
 
     def test_those_are_the_tools_it_is_given(self):
         source = Path("src/drydock/engines.py").read_text()
-        assert '"Read Edit Write Glob Grep "' in source
+        assert '"--tools"' in source
 
     def test_the_narrow_edit_advice_survived_the_rename(self):
         assert "Prefer narrow edits" in SYSTEM

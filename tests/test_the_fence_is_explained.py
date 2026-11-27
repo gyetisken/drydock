@@ -27,7 +27,7 @@ starts.
 import inspect
 
 from drydock import engineer
-from drydock.engines import BOOTSTRAP, _shell_rule, shell_allowance
+from drydock.engines import BOOTSTRAP, LOOKING, _shell_rule, shell_allowance
 
 
 def flat(text: str) -> str:
@@ -54,7 +54,7 @@ class TestWhatItSaysWhenThereIsABuildCommand:
         permission cannot drift apart."""
         for command in ("npm test", "mvn -B test", "cargo test", "go test ./..."):
             tool = command.split()[0]
-            assert f"Bash({tool} *)" == _shell_rule(command)
+            assert f"Bash({tool} *)" in _shell_rule(command)
             assert f"`{tool}`" in shell_allowance(command)
 
     def test_the_source_says_where_it_comes_from(self):
@@ -94,16 +94,80 @@ class TestTheEngineerIsToldAtAll:
         assert said.index("{shell}") < said.index("{task}")
 
 
-class TestNoPermissionWasBroadened:
-    def test_the_rule_itself_is_untouched(self):
-        assert _shell_rule("npm test") == "Bash(npm *)"
-        assert _shell_rule("npm test", can_look=True) == (
-            "Bash(npm *) Bash(drydock-look) Bash(drydock-look *)"
-        )
+class TestNothingThatWritesWasAllowed:
+    """The rule was widened once, deliberately, and this is the line.
+
+    The fence was explained because a worker read four refusals as a
+    shut shell and shipped work it never ran. Explaining it was the
+    first half; the second is that reading the project is not a
+    privilege, and the hook already allowed every one of these and
+    resolved their paths. What must not follow is anything that writes
+    - `find -delete`, `sed -i`, a second toolchain - because the build
+    tool running the project is the one way the worker changes
+    anything, and the commit and the revert are drydock's.
+    """
+
+    def test_the_build_tool_is_still_granted(self):
+        assert "Bash(npm *)" in _shell_rule("npm test")
+
+    def test_looking_was_added_and_nothing_else(self):
+        granted = _named(_shell_rule("npm test"))
+        assert granted == {"npm", *LOOKING, "git"}
+
+    def test_the_look_tool_is_still_the_only_thing_looking_adds(self):
+        before = _named(_shell_rule("npm test"))
+        after = _named(_shell_rule("npm test", can_look=True))
+        assert after - before == {"drydock-look"}
+
+    def test_nothing_granted_can_change_a_file(self):
+        """Named one by one rather than by a rule, because the next
+        person to add to `LOOKING` should have to read this list."""
+        granted = _named(_shell_rule("npm test", can_look=True, can_fetch=True))
+        for writes in (
+            "find",
+            "sed",
+            "awk",
+            "rm",
+            "mv",
+            "cp",
+            "tee",
+            "touch",
+            "mkdir",
+            "chmod",
+            "ln",
+            "truncate",
+            "install",
+            "dd",
+            "python",
+            "python3",
+            "node",
+            "ruby",
+            "perl",
+            "php",
+        ):
+            assert writes not in granted, f"{writes} can change a file"
+
+    def test_git_is_read_only(self):
+        """`Bash(git *)` would carry push, reset --hard and clean -fd.
+        A worker that could move the branch could undo the thing that
+        makes a failed item free."""
+        rule = _shell_rule("npm test")
+        assert "Bash(git *)" not in rule
+        for subcommand in ("push", "reset", "clean", "checkout", "commit", "rebase"):
+            assert f"git {subcommand}" not in rule
 
     def test_nothing_new_is_allowed_on_a_greenfield_job(self):
-        rule = _shell_rule("")
-        assert rule.count("Bash(") == len(BOOTSTRAP)
+        """The bootstrap list, plus reading. Still no second shell."""
+        granted = _named(_shell_rule(""))
+        assert set(BOOTSTRAP) <= granted
+        assert granted == set(BOOTSTRAP) | set(LOOKING) | {"git"}
+
+
+def _named(rule: str) -> set[str]:
+    """The command names a rule grants, however each one is spelt."""
+    import re
+
+    return {m.group(1) for m in re.finditer(r"Bash\(([^\s)]+)", rule)}
 
     def test_the_allowance_is_prose_and_not_a_rule(self):
         """It must not look like something that grants anything."""
@@ -115,4 +179,4 @@ class TestNoPermissionWasBroadened:
         from pathlib import Path
 
         text = Path("src/drydock/engines.py").read_text()
-        assert '"Read Edit Write Glob Grep "' in text
+        assert '"--tools"' in text

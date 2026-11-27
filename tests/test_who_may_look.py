@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from drydock import engineer, orchestrate
-from drydock.engines import LOOK, _confinement, _shell_rule
+from drydock.engines import LOOK, LOOKING, _confinement, _shell_rule
 from drydock.models import Item
 from drydock.policy import of
 
@@ -43,6 +43,13 @@ def item(**kw) -> Item:
     )
 
 
+def _named(rule: str) -> set[str]:
+    """The command names a rule grants, however each one is spelt."""
+    import re
+
+    return {m.group(1) for m in re.finditer(r"Bash\(([^\s)]+)", rule)}
+
+
 class TestTheRule:
     def test_it_is_absent_unless_asked_for(self):
         assert LOOK not in _shell_rule("npm run build")
@@ -57,8 +64,11 @@ class TestTheRule:
 
     def test_the_build_command_is_still_the_only_other_thing(self):
         rule = _shell_rule("npm run build", can_look=True)
-        assert rule.count("Bash(") == 3
         assert "Bash(npm *)" in rule
+        assert "Bash(drydock-look)" in rule
+        # One toolchain, and nothing else that could run the project.
+        tools = _named(rule)
+        assert tools - set(LOOKING) - {"git"} == {"npm", "drydock-look"}
 
     def test_it_does_not_widen_a_greenfield_worker(self):
         """Before a project has a build command the worker already has the

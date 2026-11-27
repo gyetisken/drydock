@@ -9,7 +9,13 @@ first item, every time.
 
 import pytest
 
-from drydock.engines import BOOTSTRAP, ClaudeCodeEngine, EngineUnavailable, _shell_rule
+from drydock.engines import (
+    BOOTSTRAP,
+    LOOKING,
+    ClaudeCodeEngine,
+    EngineUnavailable,
+    _shell_rule,
+)
 
 
 def test_worker_configuration_does_not_require_claude_on_path(tmp_path, monkeypatch):
@@ -53,8 +59,14 @@ def test_the_suite_cannot_start_a_real_worker(tmp_path, monkeypatch):
 
 
 def test_a_project_with_a_build_command_is_held_to_it():
-    assert _shell_rule("mvn -B -q compile") == "Bash(mvn *)"
-    assert _shell_rule("npm run build") == "Bash(npm *)"
+    """One build tool, and reading. The rule used to be the build tool
+    alone, and a worker given only that walked into four refusals and
+    concluded the shell was shut - see test_the_fence_is_explained."""
+    for command, tool in (("mvn -B -q compile", "mvn"), ("npm run build", "npm")):
+        rule = _shell_rule(command)
+        assert f"Bash({tool} *)" in rule
+        others = _named(rule)
+        assert others - {tool} <= set(LOOKING) | {"git"}
 
 
 def test_a_project_with_no_build_command_still_gets_a_rule():
@@ -71,3 +83,10 @@ def test_whitespace_is_not_a_build_command():
 def test_the_bootstrap_list_has_nothing_that_deletes_or_fetches():
     for name in BOOTSTRAP:
         assert name not in {"rm", "curl", "wget", "sudo", "ssh", "bash", "sh", "eval"}
+
+
+def _named(rule: str) -> set[str]:
+    """The command names a rule grants, however each one is spelt."""
+    import re
+
+    return {m.group(1) for m in re.finditer(r"Bash\(([^\s)]+)", rule)}

@@ -175,7 +175,7 @@ class TestNothingMovedWhenThePolicyArrived:
         seen = {}
 
         class Fake:
-            def __init__(self, model="opus", max_turns=60, minutes=12.0):
+            def __init__(self, model="opus", max_turns=60, minutes=12.0, ceiling=0.0):
                 seen.update(model=model, max_turns=max_turns, minutes=minutes)
 
             def work(self, *a, **k):

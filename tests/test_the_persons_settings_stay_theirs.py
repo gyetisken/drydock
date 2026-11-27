@@ -77,7 +77,7 @@ class TestWhatDrydockStatesItselfIsUnaffected:
 
     def test_the_tools_are_a_flag(self):
         assert '"--allowedTools"' in ENGINES
-        assert "Read Edit Write Glob Grep " in ENGINES
+        assert '"--tools"' in ENGINES
 
     def test_the_permission_mode_is_a_flag(self):
         assert '"acceptEdits"' in ENGINES

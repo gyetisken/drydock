@@ -209,6 +209,133 @@ BOOTSTRAP = (
 # module imports nothing, so the hook does not pay for this one.
 
 
+# Reading the project, and nothing that changes it. The confinement hook
+# already allows every one of these and resolves their path arguments;
+# the permission layer was refusing them anyway, so a worker asking
+# `ls` or `git log` spent a turn being told no by a layer that was not
+# the one enforcing anything. Narrowing the gap between what is
+# permitted and what is enforced costs no safety: a command here cannot
+# write, and the paths it is given are checked by the same hook either
+# way.
+#
+# Not the toolchains. `python -c` is arbitrary code and the command
+# filter cannot sandbox it - that is what the seatbelt profile is for,
+# and until it is on by default the permission layer should not be the
+# thing that hands it over. The build tool is the one exception and it
+# is granted explicitly, because running the project is the job.
+#
+# Not `find` either, though the confinement hook allows it: `find .
+# -delete` and `find . -exec` write, and the worker has `Glob` and
+# `Grep` for the thing it actually wants. Not `sed`, for `sed -i`.
+# Nothing else here can change a byte - a redirection is refused
+# outright by the hook, so none of these has anywhere to put output.
+LOOKING = (
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "file",
+    "stat",
+    "du",
+    "grep",
+    "rg",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "diff",
+    "basename",
+    "dirname",
+    "realpath",
+    "pwd",
+    "which",
+    "echo",
+    "date",
+)
+
+# Git, read-only. `git` as a wildcard would carry `push`, `reset --hard`
+# and `clean -fd` with it - and the commit and the revert are drydock's,
+# not the worker's. A worker that could move the branch could undo the
+# one thing that makes a failed item free.
+READING_HISTORY = (
+    "git status",
+    "git log",
+    "git diff",
+    "git show",
+    "git blame",
+    "git ls-files",
+)
+
+# What a worker gets. The same six it was always meant to have, now
+# actually the only six it has.
+#
+# The task-tracking tools are not here, and that is a decision rather
+# than an omission. They were tried: named in `--tools`, they did not
+# appear in the pool, because on this model they are opt-in. The
+# reference says why, and the reason is a reason not to opt in - "On
+# newer models, Claude keeps track of multi-step work without a written
+# checklist, and the tools' definitions and reminders take up context."
+# Adding a checklist the model does not need, to buy context cost, is
+# not an improvement; it is a preference with no measurement behind it.
+#
+# `Task` is not here either. Subagents already run under the
+# confinement hook and inherit permission rules - both measured - but
+# nothing in this program can yet see a subagent start, see what it was
+# refused, or count what it spent. A subagent's refusals do not even
+# reach the parent's `permission_denials`. Delegation that cannot be
+# observed cannot be reported on, so it stays off until it can be.
+THE_TOOLS = (
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "Bash",
+)
+
+# In the pool unless taken out, and each one is a way past a boundary
+# this program enforces: `Task` spawns work nothing here can see,
+# `WebFetch` and `WebSearch` reach the network without the errand desk,
+# `Workflow` starts fleets, and the rest reach other sessions, this
+# machine's scheduler, or another checkout. `--tools` already leaves
+# them out; this is the second lock, because the two flags are read by
+# different parts of the permission engine and a tool absent from both
+# is absent twice.
+NOT_FOR_A_WORKER = (
+    "Task",
+    "Workflow",
+    "WebFetch",
+    "WebSearch",
+    "SendMessage",
+    "ListAgents",
+    "RemoteTrigger",
+    "PushNotification",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "ScheduleWakeup",
+    "Monitor",
+    "EnterWorktree",
+    "ExitWorktree",
+    "TaskOutput",
+    "TaskStop",
+    "Skill",
+    "ToolSearch",
+    "DesignSync",
+    "NotebookEdit",
+    "ReportFindings",
+)
+
+
+def _without(tools: tuple[str, ...]) -> list[str]:
+    """`--disallowedTools` for each name, as the flag wants them."""
+    out: list[str] = []
+    for name in tools:
+        out += ["--disallowedTools", name]
+    return out
+
+
 def _shell_rule(
     build_command: str, can_look: bool = False, can_fetch: bool = False
 ) -> str:
@@ -224,6 +351,11 @@ def _shell_rule(
         allowed = [f"Bash({tool} *)"]
     else:
         allowed = [f"Bash({name} *)" for name in BOOTSTRAP]
+    # Reading the project is not a privilege. Both forms of each: a bare
+    # `pwd` takes no argument, and `ls src` takes one.
+    allowed += [f"Bash({name})" for name in LOOKING]
+    allowed += [f"Bash({name} *)" for name in LOOKING]
+    allowed += [f"Bash({name} *)" for name in READING_HISTORY]
     if can_look:
         # Both forms: it is useful with no argument at all, which is the
         # home page, and with one path.
@@ -678,10 +810,21 @@ class ClaudeCodeEngine:
     name = "claude"
 
     def __init__(
-        self, model: str = "opus", max_turns: int = 60, minutes: float = 12.0
+        self,
+        model: str = "opus",
+        max_turns: int = 60,
+        minutes: float = 12.0,
+        ceiling: float = 0.0,
     ) -> None:
         self.model = model
         self.max_turns = max_turns
+        # A spend cap handed to the worker itself, not a total this
+        # process adds up afterwards. It is the one bound that counts a
+        # subagent's spend as well as the main loop's, and it refuses to
+        # spawn another once it is reached - which is the only thing
+        # standing between a delegating worker and an unbounded bill.
+        # Zero is no cap, which is what a run with no budget asks for.
+        self.ceiling = ceiling
         # A wall clock as well as a turn count. Turns bound how much a worker
         # does; nothing bounded how long it took, so a worker that stopped
         # producing output stalled the run with no end to it. A run that is
@@ -748,6 +891,10 @@ class ClaudeCodeEngine:
             self.model,
             "--max-turns",
             str(self.max_turns),
+            # Counts what a subagent spends too, and stops one being
+            # spawned past the cap. Left off when nothing asked for a
+            # budget, because a cap of zero is not "no cap".
+            *(["--max-budget-usd", f"{self.ceiling:.2f}"] if self.ceiling > 0 else []),
             # No settings files at all - not the project's, not the
             # person's. Without this Claude Code walks up from the
             # working directory and loads every `CLAUDE.md` it passes,
@@ -762,8 +909,24 @@ class ClaudeCodeEngine:
             "acceptEdits",
             # Bounded on purpose: it may read, edit and run the project's own
             # build, and nothing else. Without this it has a shell.
+            # Which tools exist. `--allowedTools` does not decide this -
+            # the reference says "To restrict which tools are available,
+            # use `--tools` instead" - and without it a worker this
+            # program believed it had given six tools was handed
+            # twenty-eight, `Task` among them. Measured with
+            # `--max-turns 0`, which prints the pool and makes no model
+            # request; the test that asserts the numbers is
+            # test_what_the_worker_can_actually_do.py.
+            "--tools",
+            ",".join(THE_TOOLS),
+            # And the second lock on the ones that reach past a boundary
+            # this program enforces. Absent from both flags is absent
+            # twice, and the two are read by different parts of the
+            # permission engine.
+            *_without(NOT_FOR_A_WORKER),
             "--allowedTools",
-            "Read Edit Write Glob Grep "
+            " ".join(name for name in THE_TOOLS if name != "Bash")
+            + " "
             + _shell_rule(
                 build_command,
                 can_look=looks > 0 and bool(look_key),

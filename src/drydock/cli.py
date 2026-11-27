@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import solo
+from . import money, solo
 from .analyst import baseline, survey
 from .detect import detect, installed, is_empty
 from .engines import stop_workers
@@ -170,28 +170,31 @@ def _cmd_survey(args) -> int:
 
 
 def _by_station(run) -> str:
-    """What each station cost and took, for the end of a stage."""
+    """What each station took, for the end of a stage.
+
+    Time and call count by default. The money is measured and on the
+    record either way; see `money.py` for why it is not here.
+    """
     held = run.by_station()
     if not held:
         return ""
     widest = max(len(name) for name in held)
     lines = [
-        f"  {name:<{widest}}  {v['calls']:>2} call(s)  "
-        f"{v['seconds']:>7.1f}s  ${v['dollars']:.2f}"
+        f"  {name:<{widest}}  " + money.took(v["calls"], v["seconds"], v["dollars"])
         for name, v in held.items()
     ]
     return "\n".join(lines)
 
 
 def _spend(run) -> str:
-    cached = run.tokens_cached
-    saved = cached / 1e6 * 5 * 0.9 if cached else 0.0
-    note = (
-        f" ({cached:,} tokens came from cache, saving about ${saved:.2f})"
-        if cached
-        else ""
-    )
-    return f"run {run.id}  ${run.cost:.2f}{note}"
+    """The line that names a run at the end of a stage."""
+    note = ""
+    if money.shown():
+        cached = run.tokens_cached
+        saved = cached / 1e6 * 5 * 0.9 if cached else 0.0
+        if cached:
+            note = f" ({cached:,} tokens came from cache, saving about ${saved:.2f})"
+    return f"run {run.id}{money.spent(run.cost)}{note}"
 
 
 def _read_and_plan_in_one(run, repo, chain, skills, policy, args) -> int:
@@ -420,16 +423,15 @@ def _cmd_run(args) -> int:
     if said:
         print(said)
         split = run.phases()
-        print(
-            f"  {'before any code':<16}  {split['preparation']['calls']:>2} call(s)  "
-            f"{split['preparation']['seconds']:>7.1f}s  "
-            f"${split['preparation']['dollars']:.2f}"
-        )
-        print(
-            f"  {'working':<16}  {split['execution']['calls']:>2} call(s)  "
-            f"{split['execution']['seconds']:>7.1f}s  "
-            f"${split['execution']['dollars']:.2f}"
-        )
+        for label, which in (
+            ("before any code", "preparation"),
+            ("working", "execution"),
+        ):
+            part = split[which]
+            print(
+                f"  {label:<16}  "
+                + money.took(part["calls"], part["seconds"], part["dollars"])
+            )
     return 0
 
 
@@ -463,7 +465,8 @@ def _cmd_show(args) -> int:
         print(f"\nPLAN ({len(run.plan.items)} items)")
         for item in run.plan.items:
             print(f"  {item.id:>2}. {item.title}")
-    print(f"\n${run.cost:.2f}")
+    if money.shown():
+        print(f"\n${run.cost:.2f}")
     return 0
 
 
@@ -521,7 +524,7 @@ def refresh_skills(which: str | None, about: str, write: bool, model: str) -> No
             elif worth:
                 print("  not written. Pass --write to put these in the skill.")
 
-    print(f"\nchecked {len(installed)} skill(s), ${spent:.2f} of work")
+    print(f"\nchecked {len(installed)} skill(s){money.spent(spent)}")
 
 
 def main() -> None:

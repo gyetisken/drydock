@@ -12,6 +12,7 @@ from typing import ClassVar
 
 from pydantic import BaseModel, Field
 
+from . import money
 from .agent import PRICES
 from .models import Baseline, Inventory, ItemResult, Plan
 
@@ -399,12 +400,22 @@ class Run(BaseModel):
             "missed": missed,
             "planned": len(planned),
             "integration_error": self.integration_error or None,
-            # What this cost, and what that number is worth. On a plan that
-            # bills nothing per run it is an observation, not a budget that
-            # was enforced, and saying "$2.24 of work" without that is a
-            # claim this program cannot stand behind.
+            # What this cost, and what that number is worth. On a plan
+            # that bills nothing per run it is an observation, not a
+            # budget that was enforced, and saying "$2.24 of work"
+            # without that is a claim this program cannot stand behind.
+            #
+            # Carried whether or not anybody is shown it: a benchmark
+            # reads this field, and a cost regression is noticed in it.
+            # Whether it belongs in front of somebody waiting for a
+            # change to land is a different question, and `money.py`
+            # answers it.
             "cost": round(self.dollars, 2),
             "cost_is_enforced": bool(self.budget),
+            "cost_shown": money.shown(),
+            # What the run took, which is the number somebody waiting
+            # actually wants.
+            "seconds": round(sum((line.seconds or 0.0) for line in self.timeline), 1),
         }
 
     def save(self) -> None:

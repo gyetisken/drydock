@@ -535,6 +535,12 @@ def work(
             # genuinely stopped working is caught by the silence limit long
             # before either number matters.
             minutes=policy.retry_minutes if retry_of else policy.minutes,
+            # What is left of the run's budget, handed to the worker as
+            # its own cap. This is the bound that counts a subagent's
+            # spend, so it is the one that has to be there before
+            # delegation ever is. Zero when the run has no budget, which
+            # means no cap - the same as before this existed.
+            ceiling=budget,
         ).work(
             repo,
             SYSTEM + briefing(skills or [], "engineer") + briefed + direction,

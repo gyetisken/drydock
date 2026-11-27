@@ -31,6 +31,16 @@ const DEPTHS = [
 // offered them a way to start paying per token by mistake.
 window.S = S;
 const $ = (id) => document.getElementById(id);
+
+// How long a run took, said the way somebody waiting would say it.
+function took(seconds) {
+  const s = Math.round(seconds || 0);
+  if (!s) return "done";
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+}
+
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -810,7 +820,13 @@ const on = {
       e.read_only ? "drydock finished reading" : `${e.done} of ${e.total} items landed`,
       e.read_only ? "Nothing was changed." :
         `${S.projects.find(p => p.path === S.project)?.name || "The project"} · ` +
-        `$${(e.cost || 0).toFixed(2)} ${e.cost_is_enforced ? "of a capped budget" : "observed"}`);
+        // Time, not money. On a subscription the dollar figure is an
+        // estimate of what the API would have charged and nobody is
+        // billed it, so it is only shown when somebody asked for it.
+        // The number itself is still on the run record either way.
+        (e.cost_shown
+          ? `$${(e.cost || 0).toFixed(2)} ${e.cost_is_enforced ? "of a capped budget" : "observed"}`
+          : took(e.seconds)));
     drawOffice();
     if (e.read_only) {
       const kept = e.remembered
