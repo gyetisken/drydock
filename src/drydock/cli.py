@@ -186,6 +186,29 @@ def _by_station(run) -> str:
     return "\n".join(lines)
 
 
+def _evidence(run) -> str:
+    """What was asked and who checked it, counted.
+
+    One line, because the point is the difference between the two
+    numbers rather than the entries themselves: a run where everything
+    is `self-reported` passed the same gates as one where everything is
+    `check passed`, and used to read identically.
+    """
+    from .evidence import NOT_VERIFIED, PASSED, SELF_REPORTED
+
+    held: dict[str, int] = {}
+    for result in run.results:
+        for line in result.evidence or []:
+            status = line.get("status", "")
+            held[status] = held.get(status, 0) + 1
+    if not held:
+        return ""
+    order = [PASSED, SELF_REPORTED, NOT_VERIFIED]
+    parts = [f"{held[k]} {k}" for k in order if held.get(k)]
+    parts += [f"{v} {k}" for k, v in held.items() if k not in order]
+    return "  evidence: " + ", ".join(parts)
+
+
 def _spend(run) -> str:
     """The line that names a run at the end of a stage."""
     note = ""
@@ -419,6 +442,9 @@ def _cmd_run(args) -> int:
             f"  {result.item.id:>2}. {MARK[result.outcome.value]:<9} {result.note[:70]}"
         )
     print(f"\n{len(run.results)}/{len(run.plan.items)} items   {_spend(run)}")
+    said = _evidence(run)
+    if said:
+        print(said)
     said = _by_station(run)
     if said:
         print(said)

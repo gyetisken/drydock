@@ -860,7 +860,25 @@ class ClaudeCodeEngine:
             "The last thing you do is write .drydock-report.json in the "
             "repository root, containing exactly this JSON and nothing else:\n"
             '{"done": true, "summary": "...", "files_changed": ["..."], '
-            '"noticed": ["..."], "question": ""}\n'
+            '"noticed": ["..."], "question": "", "evidence": []}\n'
+            # The ledger. Optional, and worth filling in: a green suite
+            # says the suite is green, not that what was asked for was
+            # done, and `evidence` is the only place the difference gets
+            # written down. Statuses are not yours to write - you say
+            # what the evidence is, and this program says what it is
+            # worth after trying it.
+            "`evidence` is a list, one entry per requirement in the item, "
+            'each {"requirement": "<quote the item>", "kind": "...", '
+            '"pointer": "..."}. Use kind "test" with a pointer like '
+            "`tests/test_x.py::test_y` for anything a test shows - name an "
+            "existing test when one already shows it rather than writing a "
+            'second. Use kind "limitation" with the pointer saying, in a '
+            "sentence, what you could not show and how you read the "
+            "requirement instead. Do not write a status: whether a test "
+            "passed is decided by running it, not by saying so. A "
+            "requirement you cannot express as either is still worth an "
+            "entry - an unexpressed requirement is the one that gets "
+            "quietly skipped.\n"
             "Set done to false if the item could not be done as written. Put "
             "anything outside the item's scope into noticed rather than fixing "
             "it. An item that was finished and not reported is thrown away.\n\n"

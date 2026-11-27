@@ -24,6 +24,7 @@ from .critic import Verdict as Seen
 from .critic import look as look_at_it
 from .detect import detect
 from .engineer import work
+from .evidence import Weighed, weigh
 from .fits import why_it_does_not_fit
 from .inspect import look
 from .models import ItemResult, Outcome
@@ -758,6 +759,13 @@ def _one_item(
 
         refusal = ""
         unverified: list[str] = []
+        # What was asked and who checked it. Built whether or not the
+        # engineer said anything: the first two entries are the
+        # verifier's and the inspector's own results, so the ledger is
+        # never only an account of itself. A claim this program ran and
+        # that did not hold joins the refusals below; a claim it could
+        # not check is reported and stops nothing.
+        ledger = Weighed()
         # The engineer's own, first: what it saw outside its scope and
         # left alone, which is the thing the scope rule asks it to report
         # rather than fix.
@@ -775,6 +783,17 @@ def _one_item(
             )
             if on_gate:
                 on_gate(item, "inspector", report_card.clean, report_card.reason)
+            ledger = weigh(
+                report,
+                verdict,
+                report_card,
+                diff,
+                where,
+                commands.get("tests", ""),
+            )
+            for said in ledger.failed:
+                if on_event:
+                    on_event("evidence", f"{said.requirement} - {said.status}")
             if not report_card.clean:
                 refusal = report_card.reason
                 refused_by = ["inspector"]
@@ -802,6 +821,17 @@ def _one_item(
                     on_gate,
                 )
                 noticed += from_gates
+
+        # A check the engineer offered, that this program ran, and that
+        # did not hold. Not a new gate: it joins what the existing ones
+        # said and goes back through the same send-back, with the
+        # check's own output so there is something to act on.
+        if verdict.passed and ledger.failed and not refusal:
+            refusal = "The evidence you offered does not hold:\n\n" + "\n\n".join(
+                f"{e.requirement} ({e.pointer}): {e.status}\n{e.detail}"
+                for e in ledger.failed
+            )
+            refused_by = ["evidence"]
 
         # The one place a judgement may be overruled by arithmetic.
         #
@@ -891,6 +921,7 @@ def _one_item(
                 # nobody will ever read.
                 noticed=noticed,
                 commit=commit,
+                evidence=[vars(e) for e in ledger.entries],
             ), commit
 
         why = refusal or verdict.reason

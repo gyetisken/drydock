@@ -1,0 +1,427 @@
+"""The ledger: what was claimed, and what this program could establish.
+
+Written because a run delivered a refactor whose sixty-three golden
+files matched byte for byte, whose thirty-one tests passed, which came
+through the inspector clean - and which left the setting it was asked to
+consolidate written down in two files. Every gate passed and every gate
+was right; none of them was asked the question.
+
+So these tests are about the split that fixes that: the engineer says
+what the evidence is, and this program says what it is worth. What they
+guard, in order of how much it would cost to get wrong:
+
+  - an engineer cannot write its own status
+  - a pointer this program will not run is `not verified`, not assumed
+  - a claim it ran and that failed is the only kind that stops an item
+  - a report with no evidence at all still works
+
+No model is called anywhere in this file.
+"""
+
+import pytest
+
+from drydock import evidence
+from drydock.evidence import (
+    BY_AGENT,
+    BY_DRYDOCK,
+    EXISTING_TEST,
+    FAILED,
+    NEW_TEST,
+    NOT_VERIFIED,
+    PASSED,
+    SELF_REPORTED,
+    Entry,
+    Weighed,
+    weigh,
+)
+
+
+class Verdict:
+    def __init__(self, passed=True, reason="25 tests pass"):
+        self.passed, self.reason = passed, reason
+
+
+class Card:
+    def __init__(self, clean=True, reason="nothing was removed"):
+        self.clean, self.reason = clean, reason
+
+
+DIFF_NEW_TEST = """diff --git a/tests/test_new.py b/tests/test_new.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_new.py
+@@ -0,0 +1 @@
++def test_new(): pass
+"""
+
+
+@pytest.fixture
+def project(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_old.py").write_text("def test_old(): pass\n")
+    (tmp_path / "tests" / "test_new.py").write_text("def test_new(): pass\n")
+    return tmp_path
+
+
+class TestTheCrewIsAlwaysInTheLedger:
+    def test_the_verifier_and_the_inspector_are_entered_by_this_program(self, project):
+        """Not the engineer's account of itself. These two are in every
+        item whether or not it said anything."""
+        held = weigh({}, Verdict(), Card(), "", project)
+        assert len(held.entries) == 2
+        assert all(e.provenance == BY_DRYDOCK for e in held.entries)
+        assert [e.status for e in held.entries] == [PASSED, PASSED]
+
+    def test_a_failing_verifier_is_entered_as_failed(self, project):
+        held = weigh({}, Verdict(passed=False, reason="2 failing"), Card(), "", project)
+        assert held.entries[0].status == FAILED
+        assert "2 failing" in held.entries[0].detail
+
+    def test_an_item_with_no_inspector_still_has_the_verifier(self, project):
+        held = weigh({}, Verdict(), None, "", project)
+        assert len(held.entries) == 1
+
+
+class TestAnOlderReportStillWorks:
+    @pytest.mark.parametrize(
+        "report",
+        [{}, {"done": True}, {"evidence": None}, {"evidence": "not a list"}],
+    )
+    def test_a_report_without_evidence_is_not_an_error(self, project, report):
+        """Compatibility, stated as a test: every report written before
+        this existed carries no `evidence`, and none of them is wrong."""
+        held = weigh(report, Verdict(), Card(), "", project)
+        assert len(held.entries) == 2
+        assert not held.failed
+
+
+class TestTheEngineerCannotWriteItsOwnStatus:
+    def test_a_status_in_the_claim_is_ignored(self, project):
+        """The whole mechanism. If this ever passes a status through,
+        the ledger becomes the thing it was built to replace."""
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "it works",
+                        "kind": "test",
+                        "pointer": "tests/test_old.py::test_old",
+                        "status": PASSED,
+                        "provenance": BY_DRYDOCK,
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="",
+        )
+        said = held.entries[-1]
+        # No pytest in the command, so this program could not run it,
+        # so it is the engineer's word - whatever the claim said.
+        assert said.status == SELF_REPORTED
+        assert said.provenance != BY_DRYDOCK
+
+    def test_the_source_never_reads_a_status_from_the_claim(self):
+        import inspect
+
+        source = inspect.getsource(evidence._weigh_one)
+        assert '"status"' not in source
+        assert "raw.get('status')" not in source
+        assert 'raw.get("status")' not in source
+
+
+class TestAPointerThisProgramWillNotRun:
+    @pytest.mark.parametrize(
+        "pointer",
+        [
+            "-p no:cacheprovider",
+            "--collect-only",
+            "tests/test_old.py; rm -rf /",
+            "tests/test_old.py && echo pwned",
+            "$(whoami)",
+            "`id`",
+            "tests/../../../etc/passwd",
+            "/etc/passwd",
+            "tests/test_old.py::test_old extra",
+            "",
+            "tests/test_old.txt",
+        ],
+    )
+    def test_it_is_not_verified_rather_than_run(self, project, pointer):
+        """A pointer that is not a test reference is reported as
+        unverifiable. It is never passed to anything."""
+        held = weigh(
+            {"evidence": [{"requirement": "r", "kind": "test", "pointer": pointer}]},
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="uv run pytest -q",
+        )
+        assert held.entries[-1].status == NOT_VERIFIED
+        assert not held.failed
+
+    def test_a_test_file_that_is_not_here_is_not_verified(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {"requirement": "r", "kind": "test", "pointer": "tests/nope.py"}
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="uv run pytest -q",
+        )
+        assert held.entries[-1].status == NOT_VERIFIED
+        assert "no such test file" in held.entries[-1].detail
+
+
+class TestKindsThatAreNotRunYet:
+    @pytest.mark.parametrize("kind", ["invariant", "visual", "build", "", "whatever"])
+    def test_they_are_reported_rather_than_executed(self, project, kind):
+        """Arbitrary commands and visual evidence are deliberately out
+        of this iteration. Reporting them is true; running them because
+        an agent asked is the thing this module exists not to do."""
+        held = weigh(
+            {"evidence": [{"requirement": "r", "kind": kind, "pointer": "echo hi"}]},
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="uv run pytest -q",
+        )
+        assert held.entries[-1].status == NOT_VERIFIED
+
+    def test_a_limitation_is_a_first_class_answer(self, project):
+        """ "I could not show this" is evidence. It is the entry that
+        stops a requirement being silently skipped."""
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "one source of truth",
+                        "kind": "limitation",
+                        "pointer": "I read it as schema plus override file",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+        )
+        said = held.entries[-1]
+        assert said.status == NOT_VERIFIED
+        assert said.provenance == BY_AGENT
+        assert "schema plus override" in said.detail
+        assert not held.failed
+
+
+class TestProvenance:
+    def test_a_test_in_this_items_diff_is_new(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_new.py::test_new",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            DIFF_NEW_TEST,
+            project,
+            test_command="",
+        )
+        assert held.entries[-1].provenance == NEW_TEST
+
+    def test_a_test_that_was_already_here_says_so(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_old.py::test_old",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            DIFF_NEW_TEST,
+            project,
+            test_command="",
+        )
+        assert held.entries[-1].provenance == EXISTING_TEST
+
+    def test_provenance_is_not_the_same_question_as_whether_it_held(self, project):
+        """A new test can pass and an old one can fail. Keeping the two
+        apart is why there are two fields."""
+        said = Entry(requirement="r", kind="test", status=PASSED, provenance=NEW_TEST)
+        assert said.checked
+        assert said.provenance == NEW_TEST
+
+
+class TestOnlyACheckThatRanCanStopAnItem:
+    def test_not_verified_does_not_stop_anything(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "a",
+                        "kind": "limitation",
+                        "pointer": "cannot show",
+                    },
+                    {"requirement": "b", "kind": "invariant", "pointer": "grep x"},
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+        )
+        assert len(held.entries) == 4
+        assert not held.failed
+
+    def test_self_reported_does_not_stop_anything(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_old.py::test_old",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="npm test",
+        )
+        assert held.entries[-1].status == SELF_REPORTED
+        assert not held.failed
+
+    def test_a_failed_check_is_the_one_thing_that_does(self):
+        held = Weighed(
+            entries=[
+                Entry(requirement="a", kind="test", status=PASSED),
+                Entry(requirement="b", kind="test", status=FAILED),
+                Entry(requirement="c", kind="limitation", status=NOT_VERIFIED),
+            ]
+        )
+        assert [e.requirement for e in held.failed] == ["b"]
+
+
+class TestItRunsATestWhenItCan:
+    def test_a_passing_test_is_check_passed(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_old.py::test_old",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="python -m pytest -q",
+        )
+        assert held.entries[-1].status == PASSED
+
+    def test_a_failing_test_is_check_failed(self, project):
+        (project / "tests" / "test_bad.py").write_text(
+            "def test_bad():\n    assert False\n"
+        )
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_bad.py::test_bad",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="python -m pytest -q",
+        )
+        assert held.entries[-1].status == FAILED
+        assert held.failed
+
+
+class TestTheWordsThemselves:
+    def test_passing_a_check_does_not_claim_the_requirement_is_met(self):
+        """The statuses are the product. `check passed` has to be
+        readable as one sentence about one check, and nothing wider."""
+        assert PASSED == "check passed"
+        assert SELF_REPORTED == "self-reported"
+        assert NOT_VERIFIED == "not verified"
+        for said in (PASSED, FAILED, SELF_REPORTED, NOT_VERIFIED):
+            for overclaim in ("met", "satisfied", "proven", "complete", "correct"):
+                assert overclaim not in said
+
+    def test_a_line_names_the_status_and_where_it_came_from(self):
+        said = Entry(
+            requirement="the reports are byte-identical",
+            kind="test",
+            pointer="tests/test_golden.py",
+            status=PASSED,
+            provenance=EXISTING_TEST,
+        ).say()
+        assert "check passed" in said
+        assert "already here" in said
+
+
+class TestNothingElseMoved:
+    def test_the_ledger_cannot_refuse_on_its_own(self):
+        """It joins the existing refusals; it is not a new gate with its
+        own veto, and the verifier and the inspector keep theirs."""
+        import inspect
+
+        source = inspect.getsource(evidence)
+        for gate in ("Outcome", "discard()", "revert", "commit("):
+            assert gate not in source
+
+    def test_it_runs_nothing_but_the_project_s_own_test_command(self):
+        import inspect
+
+        source = inspect.getsource(evidence)
+        assert "subprocess" not in source
+        assert "shell=True" not in source
+        assert "os.system" not in source
+        # One call site, through the channel the verifier uses.
+        assert source.count("run_command(") == 1
+
+
+def test_the_module_imports_nothing_that_calls_a_model():
+    import inspect
+
+    source = inspect.getsource(evidence)
+    for reaching in ("Agent(", "structured(", "engines", "import agent"):
+        assert reaching not in source
+
+
+def test_a_ledger_says_how_many_of_each():
+    held = Weighed(
+        entries=[
+            Entry(requirement="a", kind="verifier", status=PASSED),
+            Entry(requirement="b", kind="test", status=PASSED),
+            Entry(requirement="c", kind="limitation", status=NOT_VERIFIED),
+        ]
+    )
+    assert held.counts() == {PASSED: 2, NOT_VERIFIED: 1}

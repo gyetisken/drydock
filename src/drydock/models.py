@@ -160,6 +160,13 @@ class ItemResult(BaseModel):
     # so the run can report the real cause and so nothing downstream
     # treats it as an item that needs to be smaller or tried again.
     walled: str = ""
+    # What was asked, and who checked it. One line per requirement, with
+    # a status this program computed rather than one the engineer wrote:
+    # `check passed` means this program ran something itself. See
+    # evidence.py for why the four statuses are worded the way they are.
+    # Empty on a report that carried no evidence, which is every report
+    # written before this existed.
+    evidence: list[dict] = Field(default_factory=list)
     # Everything true that was said about this item and did not stop it:
     # what the engineer noticed outside its scope, what the reviewer saw
     # in the diff, what the critic saw on the page. All three stations
