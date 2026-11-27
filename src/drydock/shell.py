@@ -47,7 +47,7 @@ def run(
     env = None
     args = shlex.split(command)
     if untrusted and netjail.wanted():
-        args, env = netjail.around(args, dict(os.environ))
+        args, env = netjail.around(args, dict(os.environ), inside=cwd)
     try:
         # shlex.split, never shell=True: the command comes from the
         # repository's own configuration, and a shell would turn a stray

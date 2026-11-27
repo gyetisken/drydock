@@ -188,6 +188,87 @@ REGISTRIES = (
     ".nuget.org",
 )
 
+# Where a toolchain keeps what it downloaded. Read and written freely,
+# because a build that cannot reach its own cache is a build that fails
+# for a reason nobody will connect to a sandbox. None of these holds
+# anything of the person's that the worker does not already need.
+TOOLCHAIN = (
+    ".cache",
+    ".drydock",
+    "Library/Caches",
+    "Library/Application Support/uv",
+    ".local/share/uv",
+    ".local/share/virtualenvs",
+    ".npm",
+    ".bun",
+    ".deno",
+    ".cargo",
+    ".rustup",
+    ".m2",
+    ".gradle",
+    ".nuget",
+    ".dotnet",
+    ".gem",
+    ".bundle",
+    ".composer",
+    ".pyenv",
+    ".nvm",
+    ".sdkman",
+    "go/pkg",
+)
+
+# Read, not written. Git refuses to run without the first one.
+READ_ONLY = (
+    ".gitconfig",
+    ".gitignore_global",
+    ".config/git",
+)
+
+
+def _confinement(inside: Path) -> str:
+    """The rules that keep a worker's own code inside one directory.
+
+    The command filter cannot do this. It reads command names and the
+    paths spelt beside them, and a program is neither: `python -c
+    "open(...)"` and a script the worker wrote itself both carry their
+    paths inside a program the filter never parses. Measured, not
+    assumed - six spellings read a file outside the project before this
+    existed, and the sixth was a file the worker wrote in the repository
+    and ran with the project's own interpreter, which no list of command
+    names can tell apart from the work.
+
+    So the boundary moves to the kernel, where a path is a path whoever
+    spelt it.
+
+    Scoped to the person's home directory rather than the whole disk.
+    `/etc` and `/usr` hold no secret of theirs and denying them stops
+    every process from starting - a profile that denies `file-read*`
+    outright aborts `/bin/echo`, because the loader reads too. What is
+    worth keeping out of an agent's reach is under `~`: keys, other
+    people's projects, this program's own state, the browser's
+    cookies. That is what this closes.
+    """
+    home = Path.home()
+    allowed = [inside.resolve(), *(home / part for part in TOOLCHAIN)]
+    read_only = [home / part for part in READ_ONLY]
+    lines = [
+        ";; The worker's own code may read and write one directory. Not",
+        ";; the command filter's job: see _confinement().",
+        f'(deny file-read* (subpath "{home}"))',
+        f'(deny file-write* (subpath "{home}"))',
+        ";; Resolving a path walks every directory above it, so the names",
+        ";; have to be readable even where the contents are not.",
+        f'(allow file-read-metadata (subpath "{home}"))',
+        "(allow file-read* file-write*",
+        *(f'    (subpath "{where}")' for where in allowed),
+        ")",
+        "(allow file-read*",
+        *(f'    (literal "{where}") (subpath "{where}")' for where in read_only),
+        ")",
+    ]
+    return "\n".join(lines)
+
+
 PROFILE = """(version 1)
 (allow default)
 
@@ -209,6 +290,8 @@ PROFILE = """(version 1)
 ;; Not the network, and some toolchains need them.
 (allow network-outbound (remote unix-socket))
 (allow network-inbound (local ip "localhost:*"))
+
+{confine}
 """
 
 
@@ -591,8 +674,38 @@ def forget(token: str) -> None:
     ERRANDS.pop(token, None)
 
 
-def around(command: list[str], env: dict) -> tuple[list[str], dict]:
+# What drydock's own process is carrying that a confined worker must not
+# inherit. Each of these points at drydock's installation, which is
+# outside the directory the worker may read - so a worker that inherits
+# them runs an interpreter it cannot open. Found by running the jail and
+# watching `python3 -c` fail on drydock's own `pyvenv.cfg`.
+BORROWED = ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH")
+
+
+def _unborrowed(env: dict) -> dict:
+    """The environment with drydock's own toolchain taken back out."""
+    mine = Path(__file__).resolve().parents[2]
+    out = {k: v for k, v in env.items() if k not in BORROWED}
+    path = out.get("PATH")
+    if path:
+        kept = [
+            part
+            for part in path.split(os.pathsep)
+            if part and not Path(part).resolve().is_relative_to(mine)
+        ]
+        out["PATH"] = os.pathsep.join(kept)
+    return out
+
+
+def around(
+    command: list[str], env: dict, inside: Path | None = None
+) -> tuple[list[str], dict]:
     """Wrap one command in the jail, and point it at the proxy.
+
+    `inside` is the one directory this command's own code may read and
+    write. Without it the jail closes the network and nothing else,
+    which is what it did before, and the caller is saying it has no
+    directory to name rather than that there is nothing to confine.
 
     Raises `CannotJail` rather than returning the command unwrapped. A
     guard that quietly is not there is worse than none, because the run
@@ -606,11 +719,18 @@ def around(command: list[str], env: dict) -> tuple[list[str], dict]:
     errand = desk().server_address[1]
     try:
         where = Path(tempfile.mkdtemp(prefix="drydock-netjail-")) / "profile.sb"
-        where.write_text(PROFILE.format(port=port, errand=errand))
+        where.write_text(
+            PROFILE.format(
+                port=port,
+                errand=errand,
+                confine=_confinement(inside) if inside else "",
+            )
+        )
     except OSError as exc:
         raise CannotJail(f"the sandbox profile could not be written: {exc}") from exc
 
     through = f"http://127.0.0.1:{port}"
+    env = _unborrowed(env) if inside else dict(env)
     env = {
         **env,
         # Proxy-aware clients reach the registries. Everything else finds

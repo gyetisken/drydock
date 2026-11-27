@@ -82,7 +82,7 @@ class TestOnlyTheEngineersWorker:
     def test_work_is_wrapped(self):
         source = inspect.getsource(engines.ClaudeCodeEngine.work)
         assert "if netjail.wanted():" in source
-        assert "command, env = netjail.around(command, env)" in source
+        assert "netjail.around(command, env, inside=repo)" in source
 
     def test_every_other_station_is_not(self):
         """`structured` is the analyst, the planner, the reviewer and the
@@ -778,14 +778,18 @@ class TestEveryPlaceTheRepositorysOwnCodeRuns:
     def test_nothing_is_jailed_unless_it_says_so(self, monkeypatch):
         monkeypatch.setenv(netjail.FLAG, "1")
         seen = []
-        monkeypatch.setattr(netjail, "around", lambda a, e: seen.append(a) or (a, e))
+        monkeypatch.setattr(
+            netjail, "around", lambda a, e, inside=None: seen.append(a) or (a, e)
+        )
         shell.run("true", Path.cwd())
         assert seen == []
 
     def test_and_it_is_jailed_when_it_does(self, monkeypatch):
         monkeypatch.setenv(netjail.FLAG, "1")
         seen = []
-        monkeypatch.setattr(netjail, "around", lambda a, e: seen.append(a) or (a, e))
+        monkeypatch.setattr(
+            netjail, "around", lambda a, e, inside=None: seen.append(a) or (a, e)
+        )
         shell.run("true", Path.cwd(), untrusted=True)
         assert seen == [["true"]]
 
@@ -794,7 +798,9 @@ class TestEveryPlaceTheRepositorysOwnCodeRuns:
         run. The mark says what the command is, not that it is confined."""
         monkeypatch.delenv(netjail.FLAG, raising=False)
         seen = []
-        monkeypatch.setattr(netjail, "around", lambda a, e: seen.append(a) or (a, e))
+        monkeypatch.setattr(
+            netjail, "around", lambda a, e, inside=None: seen.append(a) or (a, e)
+        )
         shell.run("true", Path.cwd(), untrusted=True)
         assert seen == []
 
@@ -816,14 +822,14 @@ class TestThePreviewServerIsTheEngineersCodeToo:
 
     def test_the_jail_goes_around_it(self):
         source = inspect.getsource(preview)
-        assert "args, started_with = netjail.around(args, started_with)" in source
+        assert "netjail.around(args, started_with, inside=repo)" in source
 
     def test_and_the_errand_token_is_taken_off_it(self):
         """The dev server is the engineer's code. Handing it the token
         that reaches drydock's own privileged looking would undo the
         separation the delegation exists for."""
         source = inspect.getsource(preview)
-        wrapped = source.index("netjail.around(args, started_with)")
+        wrapped = source.index("netjail.around(args, started_with, inside=repo)")
         popped = source.index("started_with.pop(authority, None)")
         # Counting from the pop, because `subprocess.Popen` is written
         # once more further up as the type of the field it is kept in.
@@ -840,9 +846,15 @@ class TestOnThisMachineTheStationsAreClosedToo:
         monkeypatch.setenv(netjail.FLAG, "1")
         script = tmp_path / "reach.py"
         script.write_text(TRY_A_SOCKET)
+        # The system interpreter, not drydock's own. A confined worker
+        # may read its workspace and the toolchains under `/usr` and
+        # `/opt`; drydock's installation is deliberately not one of
+        # them, so running drydock's venv python in here now dies before
+        # it reaches a socket - which is the confinement working, and
+        # not what this test is about.
         said = shell.check(
             "reach",
-            f"{sys.executable} {script}",
+            f"/usr/bin/python3 {script}",
             tmp_path,
             timeout=30,
             untrusted=True,

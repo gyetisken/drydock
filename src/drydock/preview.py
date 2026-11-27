@@ -440,7 +440,7 @@ def start(repo: Path, timeout: float = 25.0) -> Preview:
     args = ["/bin/sh", "-c", command]
     started_with = {**os.environ, **env}
     if netjail.wanted():
-        args, started_with = netjail.around(args, started_with)
+        args, started_with = netjail.around(args, started_with, inside=repo)
         for authority in ("DRYDOCK_LOOK_TOKEN", "DRYDOCK_WEB_TOKEN"):
             started_with.pop(authority, None)
 

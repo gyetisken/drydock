@@ -791,7 +791,7 @@ class ClaudeCodeEngine:
         # and give the planner a new way to fail.
         tokens: list[str] = []
         if netjail.wanted():
-            command, env = netjail.around(command, env)
+            command, env = netjail.around(command, env, inside=repo)
             # The looking cannot happen in there - starting the project
             # and then connecting to it is loopback to loopback, which
             # the profile denies, and seatbelt cannot be told to allow
