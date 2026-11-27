@@ -428,6 +428,12 @@ class Session:
             #
             # One run each. The way back is kept because of that, and
             # should be taken out once there is a second.
+            from . import solo
+
+            if solo.wanted():
+                self._one_agent(chain, auto_run)
+                return
+
             if os.environ.get("DRYDOCK_FOUR_STATIONS") != "1":
                 self._begin_it(empty, b, chain, auto_run, commit)
                 return
@@ -682,6 +688,60 @@ class Session:
             if here:
                 said.append(here)
         return "\n\n".join(said)
+
+    def _one_agent(self, chain, auto_run: bool) -> None:
+        """The experimental path, in the office: no planning call.
+
+        The same plan the command line builds, by the same function, so
+        the two cannot drift. Everything after it - the worker, the
+        gates, the commit, the retries - is the planned path's.
+        """
+        from . import solo
+        from .detect import count
+        from .models import Inventory
+
+        self.feed.emit(
+            "agent.state",
+            agent="Planner",
+            state="skipped",
+            note="single agent: the task goes straight to the worker",
+        )
+        self.run.plan = solo.one_item(self.run.brief, chain)
+        self.run.inventory = Inventory(
+            build_tool=chain.build_tool,
+            language=chain.language,
+            test_command=chain.test_command,
+            build_command=chain.build_command,
+            source_files=count(self.repo, chain.source_glob)
+            if chain.source_glob
+            else 0,
+            test_files=count(self.repo, chain.test_glob) if chain.test_glob else 0,
+            findings=[],
+            risks=[],
+        )
+        self.run.save()
+        self.feed.emit(
+            "plan.ready",
+            summary=self.run.plan.summary,
+            expanded=self.run.expanded,
+            assumptions=list(self.run.assumptions),
+            items=[
+                {
+                    "id": i.id,
+                    "title": i.title,
+                    "verify_with": i.verify_with,
+                    "rationale": i.rationale,
+                }
+                for i in self.run.plan.items
+            ],
+            cost=round(self.run.cost, 2),
+            approved=auto_run,
+        )
+        if auto_run:
+            self.work_the_plan()
+        else:
+            self.waiting = True
+            self.feed.emit("awaiting.approval")
 
     def _begin_it(
         self, empty: bool, b, chain, auto_run: bool, commit: str = ""

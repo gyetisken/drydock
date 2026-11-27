@@ -13,6 +13,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import solo
 from .analyst import baseline, survey
 from .detect import detect, installed, is_empty
 from .engines import stop_workers
@@ -218,6 +219,9 @@ def _read_and_plan_in_one(run, repo, chain, skills, policy, args) -> int:
     from .detect import count, has_a_face
     from .start import begin
 
+    if solo.wanted():
+        return _one_agent(run, repo, chain, policy)
+
     empty = is_empty(chain)
     wanted_a_look = has_a_face(repo, run.task)
     print("\nreading, deciding and planning in one call")
@@ -267,6 +271,44 @@ def _read_and_plan_in_one(run, repo, chain, skills, policy, args) -> int:
     if said:
         print(said)
     print("\n`drydock run` works the plan. `drydock plan --again` plans it over.")
+    return 0
+
+
+def _one_agent(run, repo, chain, policy) -> int:
+    """The experimental path: no planning call, one worker, same gates.
+
+    Everything here is arithmetic. The plan is the task, the inventory is
+    what `detect` already measured and what counting files already
+    found, and no model is asked anything until `drydock run` starts the
+    one worker that does the job.
+
+    It writes the same run record the planned path writes, so `drydock
+    run`, the office, the retries, the budget and the record all work on
+    it without knowing which path produced it.
+    """
+    from .detect import count
+    from .models import Inventory
+
+    print("\n" + solo.said(chain))
+    run.plan = solo.one_item(run.task, chain)
+    run.inventory = Inventory(
+        build_tool=chain.build_tool,
+        language=chain.language,
+        test_command=chain.test_command,
+        build_command=chain.build_command,
+        source_files=count(repo, chain.source_glob) if chain.source_glob else 0,
+        test_files=count(repo, chain.test_glob) if chain.test_glob else 0,
+        # Empty on purpose, and not the same as "nothing was found".
+        # Nobody was asked to read this repository, so there is nothing
+        # here that anybody read.
+        findings=[],
+        risks=[],
+    )
+    run.save()
+    item = run.plan.items[0]
+    print(f"\n  {item.id:>2}. {item.title}   [{item.verify_with}]")
+    print(f"\n1 item   {_spend(run)}  (no planning call was made)")
+    print("\n`drydock run` works it.")
     return 0
 
 
