@@ -1761,7 +1761,16 @@ class ClaudeCodeEngine:
         process.stdin.write(instruction)
         process.stdin.close()
 
-        dollars, turns, overran = self._read(process, on_event)
+        # Four, not three. `_read` grew a session id when corrections
+        # began resuming the worker's session, and this call site was
+        # missed: `structured` is every station that is not the
+        # engineer - the planner, the reviewer, the critic - and the
+        # suite never caught it because all of them are stubbed in
+        # tests. The first real run after the migration had its critic
+        # die with "too many values to unpack (expected 3)" after it had
+        # already written its verdict. A session id means nothing here;
+        # nothing resumes one of these.
+        dollars, turns, overran, _session = self._read(process, on_event)
         if overran and on_event:
             on_event("engine", _why_it_stopped(overran, self.seconds))
         _forget(process)

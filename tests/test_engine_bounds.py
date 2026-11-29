@@ -803,3 +803,45 @@ class TestTheSessionComesBack:
         lines = ['{"type":"result","session_id":null}']
         _, _, _, session = ClaudeCodeEngine()._read(_Says(lines), None)
         assert session == ""
+
+
+class TestEverySiteThatReadsAWorkerAgrees:
+    """`_read` has grown a return value twice, and the second time one of
+    its two call sites was missed.
+
+    `structured` - the planner, the reviewer, the critic, every station
+    that is not the engineer - kept unpacking three, and all of them are
+    stubbed in this suite, so nothing here failed. The first real run
+    after the change had its critic write a verdict and then die with
+    "too many values to unpack (expected 3)". This counts the names on
+    the left against what the function actually returns, so a third
+    addition cannot be half-applied again.
+    """
+
+    def test_both_call_sites_take_what_it_returns(self):
+        import inspect
+        import re
+        import typing
+
+        from drydock import engines
+
+        source = inspect.getsource(engines)
+        returns = typing.get_type_hints(engines.ClaudeCodeEngine._read)["return"]
+        many = len(typing.get_args(returns))
+        assert many == 4
+
+        sites = re.findall(r"^\s*(.+?) = self\._read\(", source, re.MULTILINE)
+        assert len(sites) == 2, f"expected two callers, found {len(sites)}: {sites}"
+        for names in sites:
+            assert len(names.split(",")) == many, names
+
+    def test_a_station_with_no_shell_is_still_read_correctly(self):
+        """`structured` does not resume anything, so it names the session
+        it is handed `_session` and ignores it - rather than unpacking
+        one value fewer and raising."""
+        import inspect
+
+        from drydock import engines
+
+        source = inspect.getsource(engines.ClaudeCodeEngine.structured)
+        assert "overran, _session = self._read(" in source
