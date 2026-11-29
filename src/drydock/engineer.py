@@ -564,6 +564,11 @@ def work(
                 # Dropped here once, which meant the orchestrator could
                 # not tell a closed network from an item that gave up.
                 "walled": result.walled,
+                # The same mistake, made again and measured on run
+                # 20261129-101150: the worker wrote an evidence list,
+                # this dict did not carry it, and the ledger could only
+                # ever hold the two entries drydock writes itself.
+                "evidence": result.evidence,
             },
             _AsUsage(result),
         )

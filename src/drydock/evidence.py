@@ -68,6 +68,16 @@ A_TEST = re.compile(
 # spell is attempted; everything else says so.
 PYTEST = re.compile(r"\bpytest\b")
 
+# Colour, as a test runner writes it. Left in, a green run of four dots
+# reaches the record as twenty characters of escape sequence and the
+# detail reads as line noise.
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(said: str) -> str:
+    """Output with the terminal colour taken out of it."""
+    return _COLOUR.sub("", said or "")
+
 
 @dataclass
 class Entry:
@@ -177,7 +187,7 @@ def _run_a_test(pointer: str, where: Path, test_command: str) -> tuple[str, str]
     code, said = run_command(
         f"{test_command} {pointer}", where, timeout=300, untrusted=True
     )
-    tail = "\n".join((said or "").strip().splitlines()[-12:])
+    tail = "\n".join(_plain(said).strip().splitlines()[-12:])
     return (PASSED if code == 0 else FAILED), tail
 
 
@@ -191,7 +201,15 @@ def _weigh_one(raw: dict, where: Path, diff: str, test_command: str) -> Entry:
     requirement = str(raw.get("requirement") or "").strip()
     kind = str(raw.get("kind") or "").strip().lower()
     pointer = str(raw.get("pointer") or "").strip()
-    entry = Entry(requirement=requirement or "(the engineer named none)", kind=kind)
+    entry = Entry(
+        requirement=requirement or "(the engineer named none)",
+        kind=kind,
+        # Carried from the start. Dropped here once, and the ledger
+        # recorded four checks it had genuinely run without saying
+        # which test backed any of them - which is most of what the
+        # entry is for, and what the refusal message prints.
+        pointer=pointer,
+    )
 
     if kind == "limitation":
         entry.status = NOT_VERIFIED

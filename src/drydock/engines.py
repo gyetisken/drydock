@@ -27,7 +27,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import netjail
@@ -106,6 +106,12 @@ class EngineResult:
     # smaller item fixes this, and treating it as either is how a closed
     # network got reported as an oversized task.
     walled: str = ""
+    # What the engineer offered as evidence for each requirement. Raw,
+    # and never trusted here: `evidence.py` decides what each entry is
+    # worth. Carried because the first version of this did not, and a
+    # field the worker writes and the parse drops is a field that does
+    # not exist - the same way `walled` did not exist for a while.
+    evidence: list[dict] = field(default_factory=list)
     dollars: float = 0.0
     turns: int = 0
 
@@ -1109,6 +1115,9 @@ class ClaudeCodeEngine:
             files_changed=payload.get("files_changed", []),
             noticed=payload.get("noticed", []),
             question=str(payload.get("question") or "").strip(),
+            evidence=[
+                e for e in (payload.get("evidence") or []) if isinstance(e, dict)
+            ],
             dollars=dollars,
             turns=turns,
         )

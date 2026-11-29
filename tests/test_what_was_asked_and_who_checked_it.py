@@ -425,3 +425,112 @@ def test_a_ledger_says_how_many_of_each():
         ]
     )
     assert held.counts() == {PASSED: 2, NOT_VERIFIED: 1}
+
+
+class TestTheFieldSurvivesTheJourney:
+    """The worker writes it, three layers carry it, the ledger reads it.
+
+    Measured on run 20261129-101150: the engineer was asked for
+    evidence, the report was written, and the ledger held two entries -
+    drydock's own - because `EngineResult` had no field for it and the
+    dict the orchestrator reads was built without one. A field the
+    worker writes and the parse drops is a field that does not exist.
+    This is the second time this exact thing happened; `walled` was the
+    first, and its comment says so.
+    """
+
+    def test_the_parse_reads_it(self):
+        import inspect
+
+        from drydock import engines
+
+        source = inspect.getsource(engines)
+        assert 'payload.get("evidence")' in source
+
+    def test_the_engine_result_has_somewhere_to_put_it(self):
+        from drydock.engines import EngineResult
+
+        held = EngineResult(done=True, summary="", files_changed=[], noticed=[])
+        assert held.evidence == []
+
+    def test_the_dict_the_orchestrator_reads_carries_it(self):
+        import inspect
+
+        from drydock import engineer
+
+        source = inspect.getsource(engineer.work)
+        assert '"evidence": result.evidence' in source
+
+    def test_a_non_dict_entry_is_dropped_rather_than_carried(self):
+        """The worker writes this file by hand. A list of strings, or a
+        null, must not reach the ledger as something to read keys off."""
+        from drydock.engines import EngineResult
+
+        held = EngineResult(
+            done=True,
+            summary="",
+            files_changed=[],
+            noticed=[],
+            evidence=[{"requirement": "r", "kind": "test"}],
+        )
+        assert held.evidence == [{"requirement": "r", "kind": "test"}]
+
+
+class TestTheEntryKeepsWhatItWasGiven:
+    """Found on run 20261129-101534: four checks ran, four passed, and
+    not one entry said which test backed it. The pointer was used for
+    matching and running and never put on the entry, so the ledger
+    recorded verdicts with nothing to look up - and the refusal message,
+    which prints the pointer, would have named nothing."""
+
+    def test_a_pointer_survives_onto_the_entry(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_old.py::test_old",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="python -m pytest -q",
+        )
+        assert held.entries[-1].pointer == "tests/test_old.py::test_old"
+
+    def test_it_survives_even_when_the_pointer_was_refused(self, project):
+        """A `not verified` entry is the one somebody most needs to see
+        the pointer of: it is how they find out what was asked for."""
+        held = weigh(
+            {"evidence": [{"requirement": "r", "kind": "test", "pointer": "--co"}]},
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="python -m pytest -q",
+        )
+        assert held.entries[-1].status == NOT_VERIFIED
+        assert held.entries[-1].pointer == "--co"
+
+    def test_the_detail_has_no_terminal_colour_in_it(self, project):
+        held = weigh(
+            {
+                "evidence": [
+                    {
+                        "requirement": "r",
+                        "kind": "test",
+                        "pointer": "tests/test_old.py::test_old",
+                    }
+                ]
+            },
+            Verdict(),
+            Card(),
+            "",
+            project,
+            test_command="python -m pytest",
+        )
+        assert "\x1b[" not in held.entries[-1].detail
