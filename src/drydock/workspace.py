@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .detect import detect
 from .repo import Repo
-from .run import Run
+from .run import Run, _every_record
 from .session import Session
 from .shell import run
 from .skills import Skill
@@ -305,7 +305,7 @@ class Workspace:
 
     def history(self, limit: int = 25) -> list[Run]:
         runs = []
-        for path in sorted(Path("runs").glob("*.json"), reverse=True)[:limit]:
+        for path in sorted(_every_record(), reverse=True)[:limit]:
             try:
                 runs.append(Run.model_validate_json(path.read_text()))
             except Exception as exc:  # noqa: BLE001

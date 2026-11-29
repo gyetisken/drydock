@@ -38,7 +38,7 @@ from .planner import plan
 from .policy import AT_THE_END, Policy, of
 from .repo import GitError, Repo
 from .review import read_it
-from .run import Run
+from .run import Run, _every_record, runs
 from .settings import Settings
 from .shot import take
 from .skills import Skill, discover
@@ -172,7 +172,7 @@ class Session:
         file rather than from whichever tab happened to be open.
         """
         try:
-            path = Path("runs") / f"{self.run.id}.log" if self.run else None
+            path = runs() / f"{self.run.id}.log" if self.run else None
             if path is None:
                 return
             path.parent.mkdir(exist_ok=True)
@@ -1200,7 +1200,7 @@ class Session:
             return typed[:12]
 
         try:
-            for past in sorted(Path("runs").glob("*.json"), reverse=True)[:20]:
+            for past in sorted(_every_record(), reverse=True)[:20]:
                 run = Run.model_validate_json(past.read_text())
                 if Path(run.repo) != self.repo or not run.plan:
                     continue
@@ -1758,7 +1758,7 @@ class Session:
         if not self.run:
             return
         try:
-            measured = from_log(Path("runs") / f"{self.run.id}.log")
+            measured = from_log(runs() / f"{self.run.id}.log")
         except OSError:
             return
         lines = measured.lines()
@@ -1797,7 +1797,7 @@ class Session:
         ok, said = publish.open_pull_request(
             self.repo,
             self.run,
-            publish.evidence_from(self.run, Path("runs") / f"{self.run.id}.log"),
+            publish.evidence_from(self.run, runs() / f"{self.run.id}.log"),
             url=url,
             draft=True,
         )

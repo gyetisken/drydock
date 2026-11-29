@@ -6,6 +6,7 @@ the plan can be reviewed, edited by hand and resumed, rather than regenerated
 from scratch because a later stage failed.
 """
 
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
@@ -34,6 +35,60 @@ class Spent(BaseModel):
     dollars: float = 0.0
     tokens_in: int = 0
     tokens_out: int = 0
+
+
+def runs() -> Path:
+    """Where run records live, which is not wherever somebody happened
+    to be standing.
+
+    `Path("runs")` resolves against the current directory, so a record
+    written from the drydock checkout could not be read from anywhere
+    else: `drydock show --run <id>` from a project directory raised
+    FileNotFoundError on a run that was sitting on disk. The office and
+    the command line are often started from different places, so the
+    two could disagree about which runs exist.
+
+    Under DRYDOCK_HOME, beside everything else this program keeps. A
+    `runs/` directory in the current folder is still read when it is
+    there, because every record written before this change is in one,
+    and a record that cannot be found is a record that is lost.
+    """
+    return Path(os.environ.get("DRYDOCK_HOME") or Path.home() / ".drydock") / "runs"
+
+
+def _used_to_be() -> Path:
+    """Where records were written before they had a home of their own.
+
+    The checkout's own `runs/`, resolved from this file rather than
+    from the current directory. Spelling it `Path("runs")` was the bug:
+    it resolved against wherever somebody was standing, so a record
+    written by the office was invisible to `drydock show` started from
+    a project folder, and the two disagreed about which runs existed.
+    """
+    return Path(__file__).resolve().parents[2] / "runs"
+
+
+def _where(run_id: str) -> Path:
+    """The record for one run: where it is now, or where it used to be."""
+    here = runs() / f"{run_id}.json"
+    if here.exists():
+        return here
+    old = _used_to_be() / f"{run_id}.json"
+    return old if old.exists() else here
+
+
+def _every_record() -> list[Path]:
+    """Every run record, newest last, from both places.
+
+    Keyed by name so a record that has been copied to the new place is
+    not listed twice.
+    """
+    found: dict[str, Path] = {}
+    for where in (_used_to_be(), runs()):
+        if where.is_dir():
+            for path in where.glob("*.json"):
+                found[path.name] = path
+    return sorted(found.values(), key=lambda p: p.stat().st_mtime)
 
 
 class Run(BaseModel):
@@ -290,7 +345,7 @@ class Run(BaseModel):
 
     @property
     def path(self) -> Path:
-        return Path("runs") / f"{self.id}.json"
+        return runs() / f"{self.id}.json"
 
     @property
     def branch(self) -> str:
@@ -419,22 +474,24 @@ class Run(BaseModel):
         }
 
     def save(self) -> None:
-        self.path.parent.mkdir(exist_ok=True)
+        # parents=True: the home may not exist at all on a first run,
+        # and `exist_ok` alone fails on a missing grandparent.
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(self.model_dump_json(indent=2))
 
     @classmethod
     def load(cls, run_id: str) -> "Run":
-        return cls.model_validate_json((Path("runs") / f"{run_id}.json").read_text())
+        return cls.model_validate_json(_where(run_id).read_text())
 
     @classmethod
     def latest(cls) -> "Run":
         # By when it was written, not by its name. Names are local clock
         # times, and on the hour the clocks go back the newest run would
         # sort an hour early.
-        runs = sorted(Path("runs").glob("*.json"), key=lambda p: p.stat().st_mtime)
-        if not runs:
+        found = _every_record()
+        if not found:
             raise SystemExit("no runs yet")
-        return cls.model_validate_json(runs[-1].read_text())
+        return cls.model_validate_json(found[-1].read_text())
 
     def spend(
         self,

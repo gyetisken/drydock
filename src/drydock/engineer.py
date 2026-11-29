@@ -13,8 +13,8 @@ from pathlib import Path
 
 from . import netjail
 from .agent import API_MODEL, CHEAP_ENGINEER, JUDGEMENT, Agent, Tool, for_work
+from .engines import OURS, WRITTEN, ClaudeCodeEngine, EngineResult, shell_allowance
 from .engines import WEB as OUR_WEB
-from .engines import ClaudeCodeEngine, EngineResult, shell_allowance
 from .models import Item
 from .repo import OUR_LOOK
 from .skills import Skill, briefing
@@ -553,22 +553,12 @@ def work(
             fetches=fetches,
         )
         return (
+            # Built from the list in engines, not written out again.
+            # Written out again is how `walled` and then `evidence`
+            # were each added in two places out of three and lost.
             {
-                "done": result.done,
-                "summary": result.summary,
-                "files_changed": result.files_changed,
-                "noticed": result.noticed,
-                "question": result.question,
-                "died": result.died,
-                # Why the machine stopped it, when it was the machine.
-                # Dropped here once, which meant the orchestrator could
-                # not tell a closed network from an item that gave up.
-                "walled": result.walled,
-                # The same mistake, made again and measured on run
-                # 20261129-101150: the worker wrote an evidence list,
-                # this dict did not carry it, and the ledger could only
-                # ever hold the two entries drydock writes itself.
-                "evidence": result.evidence,
+                **{s.name: getattr(result, s.name) for s in WRITTEN},
+                **{name: getattr(result, name) for name in OURS},
             },
             _AsUsage(result),
         )

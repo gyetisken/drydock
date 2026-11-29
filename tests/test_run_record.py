@@ -117,6 +117,15 @@ class TestItSurvivesBeingClosed:
         assert Run.latest().task == "the one that matters"
 
     def test_no_runs_at_all_says_so(self, tmp_path, monkeypatch):
+        """Both places have to be empty, not just the directory this is
+        standing in. Changing directory used to be enough, which is the
+        bug: a record was found or not found depending on where
+        somebody was, so the office and the command line could disagree
+        about which runs existed."""
+        from drydock import run as run_module
+
+        monkeypatch.setenv("DRYDOCK_HOME", str(tmp_path / "home"))
+        monkeypatch.setattr(run_module, "_used_to_be", lambda: tmp_path / "old")
         monkeypatch.chdir(tmp_path)
         with pytest.raises(SystemExit):
             Run.latest()

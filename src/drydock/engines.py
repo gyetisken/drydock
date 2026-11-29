@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import netjail
+from .netjail import TOOLCHAIN
 from .route import LOOK, WEB
 
 
@@ -85,6 +86,72 @@ def _claude_binary() -> str:
             "the `claude` command is not on PATH. Install Claude Code and sign in."
         )
     return binary
+
+
+# What a worker writes in its report, declared once.
+#
+# It used to be declared three times - in the sentence the worker is
+# given, in the parse below, and in the dict the orchestrator is handed
+# - and twice a field was added to two of the three and vanished.
+# `walled` first, which meant a closed network was reported as an
+# oversized item; then `evidence`, which meant the ledger could only
+# ever hold the entries drydock writes itself. Both were found by
+# running the thing and noticing a number was wrong.
+#
+# So the list is here, the parse and the dict are built from it, and a
+# test checks that the sentence names every one.
+@dataclass(frozen=True)
+class Said:
+    """One field of the report, and what to do with what arrives."""
+
+    name: str
+    empty: object
+    clean: object
+    shown: str
+
+    def of(self, payload: dict):
+        """The value, cleaned, or the empty one when nothing was said."""
+        return self.clean(payload.get(self.name, self.empty))
+
+
+def _lines(said) -> list[str]:
+    """The strings in a list, and nothing else.
+
+    The worker writes this file by hand, so a field declared as a list
+    arrives as whatever it wrote: a string, a number, nothing. Anything
+    that is not a list of strings becomes an empty list rather than
+    reaching the orchestrator as one.
+    """
+    if not isinstance(said, list):
+        return []
+    return [line for line in said if isinstance(line, str)]
+
+
+def _dicts(said) -> list[dict]:
+    """The objects in a list, and nothing else. See `_lines`."""
+    if not isinstance(said, list):
+        return []
+    return [line for line in said if isinstance(line, dict)]
+
+
+WRITTEN = (
+    Said("done", False, bool, "true"),
+    Said("summary", "", lambda v: str(v or ""), '"..."'),
+    Said("files_changed", [], _lines, '["..."]'),
+    Said("noticed", [], _lines, '["..."]'),
+    Said("question", "", lambda v: str(v or "").strip(), '""'),
+    Said("evidence", [], _dicts, "[]"),
+)
+
+# Fields this program sets about a worker rather than reading off it.
+# Not in the sentence, because the worker does not write them, and in
+# the dict for the same reason every other field is.
+OURS = ("died", "walled")
+
+
+def _the_shape() -> str:
+    """The JSON the worker is told to write, from the list above."""
+    return "{" + ", ".join(f'"{s.name}": {s.shown}' for s in WRITTEN) + "}"
 
 
 @dataclass
@@ -729,6 +796,52 @@ def _a_fetch_for(repo: Path, fetch_key: str, fetches: int):
     return doing
 
 
+# Platforms where a shell command can be confined by the operating
+# system. Claude Code's own sandbox is seatbelt here and bubblewrap on
+# Linux; on native Windows it documents that commands run unsandboxed,
+# and this program will not pretend otherwise.
+CAN_BE_CONFINED = ("darwin", "linux")
+
+
+class CannotConfine(RuntimeError):
+    """There is no enforceable boundary here, so no work is started."""
+
+
+def _sandbox(repo: Path) -> dict:
+    """Claude Code's own sandbox, configured for one repository.
+
+    This is the layer the command filter cannot be. `confine.py` reads
+    command names and the paths spelt beside them, and `python -c
+    "open(...)"` carries its path inside a program - measured, six
+    spellings read a file outside the project before anything here
+    closed it. A kernel does not care how a path was spelt.
+
+    Why this rather than only Netjail, which this program already has:
+    Netjail is seatbelt and therefore macOS alone, and the thing most
+    worth confining - somebody's home directory - needs closing on
+    Linux too. The two are not the same boundary and both are kept.
+    Netjail wraps the whole worker process, so it covers the built-in
+    file tools as well; this one wraps shell commands, which is where
+    arbitrary code actually runs. Netjail stays opt-in because it also
+    closes the network, which needs its proxy; this is on by default
+    because it costs a legitimate build nothing - measured on a real
+    `uv sync --frozen` in a real project.
+
+    Writes are already confined to the working directory by default, so
+    what is added here is the read side: the home directory closed, and
+    the repository and the toolchain caches opened back up.
+    """
+    home = Path.home()
+    return {
+        "enabled": True,
+        "filesystem": {
+            "denyRead": [str(home)],
+            "allowRead": [str(repo.resolve()), *(str(home / p) for p in TOOLCHAIN)],
+            "allowWrite": [str(repo.resolve())],
+        },
+    }
+
+
 def _confinement(
     repo: Path,
     look_key: str = "",
@@ -749,8 +862,23 @@ def _confinement(
     everything outside also covers the repository, and deny wins over allow.
     A PreToolUse hook can, because it sees the actual path.
     """
+    if sys.platform not in CAN_BE_CONFINED:
+        # Fail safely rather than quietly running unrestricted. A
+        # confinement that is not there is worse than none, because the
+        # run then reports one it did not have - the same reason
+        # `netjail.around` raises instead of handing the command back.
+        raise CannotConfine(
+            f"there is no operating-system sandbox for {sys.platform}, so "
+            "an engineer cannot be confined here. drydock will not run "
+            "worker code without one."
+        )
     settings = json.dumps(
         {
+            # The kernel's boundary, on by default. The hook below is
+            # still here and still useful - it refuses a path before a
+            # tool call rather than after - but it is not the thing
+            # that enforces.
+            "sandbox": _sandbox(repo),
             "hooks": {
                 "PreToolUse": [
                     {
@@ -763,7 +891,7 @@ def _confinement(
                         ],
                     }
                 ]
-            }
+            },
         }
     )
     env = dict(os.environ)
@@ -865,8 +993,7 @@ class ClaudeCodeEngine:
             "works are turns taken from making it work.\n\n"
             "The last thing you do is write .drydock-report.json in the "
             "repository root, containing exactly this JSON and nothing else:\n"
-            '{"done": true, "summary": "...", "files_changed": ["..."], '
-            '"noticed": ["..."], "question": "", "evidence": []}\n'
+            f"{_the_shape()}\n"
             # The ledger. Optional, and worth filling in: a green suite
             # says the suite is green, not that what was asked for was
             # done, and `evidence` is the only place the difference gets
@@ -1110,14 +1237,7 @@ class ClaudeCodeEngine:
         payload = json.loads(report_file.read_text())
         report_file.unlink(missing_ok=True)
         return EngineResult(
-            done=bool(payload.get("done")),
-            summary=payload.get("summary", ""),
-            files_changed=payload.get("files_changed", []),
-            noticed=payload.get("noticed", []),
-            question=str(payload.get("question") or "").strip(),
-            evidence=[
-                e for e in (payload.get("evidence") or []) if isinstance(e, dict)
-            ],
+            **{s.name: s.of(payload) for s in WRITTEN},
             dollars=dollars,
             turns=turns,
         )

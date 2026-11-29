@@ -445,7 +445,10 @@ class TestTheFieldSurvivesTheJourney:
         from drydock import engines
 
         source = inspect.getsource(engines)
-        assert 'payload.get("evidence")' in source
+        # Derived now, rather than named: the parse is built from
+        # WRITTEN, so `evidence` is read because it is in the list.
+        assert "{s.name: s.of(payload) for s in WRITTEN}" in source
+        assert '"evidence"' in source
 
     def test_the_engine_result_has_somewhere_to_put_it(self):
         from drydock.engines import EngineResult
@@ -459,7 +462,7 @@ class TestTheFieldSurvivesTheJourney:
         from drydock import engineer
 
         source = inspect.getsource(engineer.work)
-        assert '"evidence": result.evidence' in source
+        assert "for s in WRITTEN" in source
 
     def test_a_non_dict_entry_is_dropped_rather_than_carried(self):
         """The worker writes this file by hand. A list of strings, or a
@@ -534,3 +537,87 @@ class TestTheEntryKeepsWhatItWasGiven:
             test_command="python -m pytest",
         )
         assert "\x1b[" not in held.entries[-1].detail
+
+
+class TestTheReportHasOneDeclaration:
+    """Three places used to say what a report contains, and twice a
+    field was added to two of them.
+
+    `walled` first: the orchestrator could not tell a closed network
+    from an item that gave up, and a sandbox refusal was reported as an
+    oversized task. Then `evidence`: the ledger could only ever hold the
+    entries drydock writes itself, which is what run 20261129-101150
+    recorded.
+
+    Now the list is declared once and the parse and the dict are built
+    from it. These tests cover the one place that cannot be derived -
+    the sentence the worker is given - and assert the three agree.
+    """
+
+    def test_the_sentence_names_every_field(self):
+        from drydock.engines import WRITTEN, _the_shape
+
+        shape = _the_shape()
+        for said in WRITTEN:
+            assert f'"{said.name}"' in shape, f"{said.name} is not in the contract"
+
+    def test_the_result_has_a_field_for_each(self):
+        from drydock.engines import OURS, WRITTEN, EngineResult
+
+        held = {f for f in EngineResult.__dataclass_fields__}
+        for name in [s.name for s in WRITTEN] + list(OURS):
+            assert name in held, f"EngineResult has nowhere to put {name}"
+
+    def test_the_orchestrator_is_handed_every_field(self):
+        """The journey's last leg, and the one both bugs were on."""
+        import inspect
+
+        from drydock.engineer import work
+        from drydock.engines import OURS, WRITTEN, EngineResult
+
+        source = inspect.getsource(work)
+        assert "for s in WRITTEN" in source
+        assert "for name in OURS" in source
+
+        # And in fact, not only in source: build one and check the keys.
+        result = EngineResult(done=True, summary="", files_changed=[], noticed=[])
+        handed = {
+            **{s.name: getattr(result, s.name) for s in WRITTEN},
+            **{name: getattr(result, name) for name in OURS},
+        }
+        for name in [s.name for s in WRITTEN] + list(OURS):
+            assert name in handed
+
+    def test_the_parse_is_built_from_the_list(self):
+        import inspect
+
+        from drydock import engines
+
+        source = inspect.getsource(engines)
+        assert "{s.name: s.of(payload) for s in WRITTEN}" in source
+
+    def test_a_report_missing_every_optional_field_still_parses(self):
+        """Backward compatibility: a worker that writes the old four
+        fields loses nothing, and the new ones come back empty."""
+        from drydock.engines import WRITTEN
+
+        payload = {"done": True, "summary": "did it"}
+        held = {s.name: s.of(payload) for s in WRITTEN}
+        assert held["done"] is True
+        assert held["summary"] == "did it"
+        assert held["files_changed"] == []
+        assert held["evidence"] == []
+        assert held["question"] == ""
+
+    @pytest.mark.parametrize(
+        "junk", [None, "a string", 42, {"not": "a list"}, [1, 2, "three"]]
+    )
+    def test_a_field_of_the_wrong_shape_becomes_the_empty_one(self, junk):
+        """The worker writes this file by hand. A list field that
+        arrives as a string must not reach the orchestrator as one."""
+        from drydock.engines import WRITTEN
+
+        by_name = {s.name: s for s in WRITTEN}
+        assert isinstance(by_name["noticed"].of({"noticed": junk}), list)
+        assert isinstance(by_name["evidence"].of({"evidence": junk}), list)
+        assert isinstance(by_name["summary"].of({"summary": junk}), str)
