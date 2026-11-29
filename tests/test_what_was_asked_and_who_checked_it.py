@@ -720,6 +720,36 @@ class TestNodeEvidence:
         entry = self._weighed(node_project, "tests/money.test.js::total() rounds once")
         assert entry.status == evidence.PASSED, entry.detail
 
+    def test_only_the_named_test_is_run(self, node_project):
+        """`--test-name-pattern` after the file is not a flag: node
+        hands it to the test file and runs everything. A command that
+        looked scoped ran the whole file and recorded it against one
+        requirement."""
+        command = evidence._just_this_one(
+            "node", "npm test", "tests/page.test.js", "the truck is named"
+        )
+        assert command.index("--test-name-pattern") < command.index("page.test.js")
+
+        status, detail = evidence._run_a_test(
+            command, node_project, "the truck is named", "node"
+        )
+        assert status == evidence.PASSED
+        assert "every dish on the menu is priced" not in detail
+
+    def test_either_reporter_is_read(self, node_project):
+        """node picks `spec` or `tap` by itself depending on what it
+        thinks is watching. A CI runner picked the other one and every
+        passing claim came back `not verified`."""
+        status, _ = evidence._run_a_test(
+            "node --test --test-reporter=spec --test-name-pattern "
+            "'the\\ truck\\ is\\ named\\ on\\ the\\ page\\ and\\ in\\ the\\ title' "
+            "tests/page.test.js",
+            node_project,
+            "the truck is named on the page and in the title",
+            "node",
+        )
+        assert status == evidence.PASSED
+
     def test_the_file_still_has_to_be_in_the_repository(self, node_project):
         entry = self._weighed(node_project, "../elsewhere/secret.test.js::x")
         assert entry.status == evidence.NOT_VERIFIED

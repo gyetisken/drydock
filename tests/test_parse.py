@@ -144,3 +144,41 @@ class TestWhenItCannotRead:
         """node:test prints the word "pass" too, and the pytest shape would
         otherwise half-match it and report the wrong number."""
         assert read_test_counts(NODE)[0] == 14
+
+
+# node picks its reporter by itself: `tap` when nothing is watching,
+# `spec` when it thinks something is. Both say the same numbers in
+# different words, and only one of them was ever read - on a CI runner
+# that chose the other, a suite that had just passed came back as "0
+# tests ran", which the verifier calls a failure.
+NODE_SPEC = """\x1b[32m✔ the truck is named on the page\x1b[39m
+\x1b[32m✔ every dish is priced\x1b[39m
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 45.3
+"""
+
+NODE_SPEC_FAILING = """✔ one
+✖ two
+ℹ tests 3
+ℹ suites 0
+ℹ pass 2
+ℹ fail 1
+ℹ skipped 0
+"""
+
+
+class TestNodesOtherReporter:
+    def test_the_spec_reporter_is_counted(self):
+        assert read_test_counts(NODE_SPEC) == (2, 0, 0)
+
+    def test_its_failures_are_counted(self):
+        assert read_test_counts(NODE_SPEC_FAILING) == (3, 1, 0)
+
+    def test_the_tap_reporter_still_is(self):
+        assert read_test_counts(NODE)[0] == 14

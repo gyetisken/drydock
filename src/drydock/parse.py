@@ -42,12 +42,19 @@ _PYTEST_LINE = re.compile(
 )
 _PYTEST_WORD = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)\b")
 
-# node:test's TAP-ish summary block.
+# node:test's summary block, in either of the two reporters it picks by
+# itself. `# tests 2` is the TAP one; `ℹ tests 2` is `spec`, which it
+# uses when it thinks something is watching - and which it used on a CI
+# runner where the TAP shape had always been assumed. The counts went to
+# nought there, which for the verifier is "the suite reported success
+# and ran 0 tests" on a suite that had just passed.
 _NODE = re.compile(
-    r"^# tests (\d+)$.*?^# pass (\d+)$.*?^# fail (\d+)$",
+    r"^\s*[#ℹ]\s*tests (\d+)\s*$.*?"
+    r"^\s*[#ℹ]\s*pass (\d+)\s*$.*?"
+    r"^\s*[#ℹ]\s*fail (\d+)\s*$",
     re.MULTILINE | re.DOTALL,
 )
-_NODE_SKIP = re.compile(r"^# skipped (\d+)$", re.MULTILINE)
+_NODE_SKIP = re.compile(r"^\s*[#ℹ]\s*skipped (\d+)\s*$", re.MULTILINE)
 
 # Vitest and jest: "Tests  12 passed (12)" / "Tests: 3 failed, 9 passed, 12 total".
 _VITEST = re.compile(

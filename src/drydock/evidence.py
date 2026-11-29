@@ -233,10 +233,19 @@ def _just_this_one(runner: str, test_command: str, path: str, name: str) -> str:
         # node:test takes files as arguments and names as a pattern.
         # Escaped, because that argument is a regular expression and a
         # test called "total() rounds once" is not one.
-        said = f"node --test {shlex.quote(path)}"
+        # The reporter is asked for rather than inherited. node picks
+        # `spec` or `tap` by itself depending on what it thinks is
+        # watching, and `RAN_IT` reads one of them. Measured: the same
+        # test, passing, read as `check passed` on a laptop and `not
+        # verified` on a CI runner.
+        # Flags first, the file last. `--test-name-pattern` after the
+        # file is not a flag at all - node hands it to the test file and
+        # runs everything, which is how a command that looked scoped ran
+        # a whole suite and recorded it against one requirement.
+        said = "node --test --test-reporter=tap"
         if name:
             said += f" --test-name-pattern {shlex.quote(re.escape(name))}"
-        return said
+        return f"{said} {shlex.quote(path)}"
     return ""
 
 
@@ -246,6 +255,10 @@ def _just_this_one(runner: str, test_command: str, path: str, name: str) -> str:
 # exit 0 - so counting cannot tell "the named test passed" from "there
 # is no such test". The name can.
 RAN_IT = "^(?:not )?ok [0-9]+ - {name}"
+
+# And the same thing in the other reporter, in case one is inherited
+# after all: `✔ the truck is named on the page` / `✖ ...`.
+RAN_IT_SPEC = r"^\s*[✔✖✘]\s*{name}"
 
 
 def _run_a_test(
@@ -274,8 +287,14 @@ def _run_a_test(
     # Only the runner that needs it. pytest says "no tests ran" by
     # exiting 5 having collected none, which the next check catches;
     # node:test says it by passing, and only the name can catch that.
-    looked_for = RAN_IT.format(name=re.escape(name))
-    if runner == "node" and name and not re.search(looked_for, plain, re.MULTILINE):
+    # Either reporter: the one this program asks for, and the one a
+    # project's own command may have inherited.
+    wanted = re.escape(name)
+    said_it = any(
+        re.search(shape.format(name=wanted), plain, re.MULTILINE)
+        for shape in (RAN_IT, RAN_IT_SPEC)
+    )
+    if runner == "node" and name and not said_it:
         return NOT_VERIFIED, (
             f"the runner did not report a test called `{name}`, so there is "
             "nothing here that this requirement was checked by.\n" + tail
