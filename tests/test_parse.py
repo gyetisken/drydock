@@ -48,6 +48,28 @@ Tests:       3 failed, 1 skipped, 40 passed, 44 total
 
 PYTEST = "=========== 54 passed, 2 skipped in 0.74s ============"
 
+# What a real failing pytest run ends with, uv's warning included. The
+# counts come first here and the summary is not the last line, both of
+# which the first version of this parser got wrong.
+PYTEST_FAILING = """tests/test_till.py .F                                     [100%]
+=================================== FAILURES ===================================
+____________________ test_the_rounding_happens_once_at_the_end _________________
+>       assert total({"a": 1.005, "b": 1.005, "c": 1.005}) == 3.62
+E       AssertionError: assert 3.63 == 3.62
+=========================== short test summary info ============================
+FAILED tests/test_till.py::test_the_rounding_happens_once_at_the_end
+1 failed, 1 passed in 0.02s
+warning: `VIRTUAL_ENV=/somewhere/.venv` does not match the project environment
+"""
+
+# Colour, as a terminal gets it.
+PYTEST_COLOURED = (
+    "\x1b[31m\x1b[1m2 failed\x1b[0m, \x1b[32m3 passed\x1b[0m\x1b[31m in 0.1s\x1b[0m"
+)
+
+# A fixture that raised takes its tests with it.
+PYTEST_ERROR = "=========================== 1 error in 0.11s ==================="
+
 GO = """
 --- PASS: TestParse (0.00s)
 --- FAIL: TestBroken (0.01s)
@@ -77,6 +99,32 @@ class TestEachRunner:
 
     def test_pytest(self):
         assert read_test_counts(PYTEST) == (54, 0, 2)
+
+    def test_pytest_puts_the_failures_first_and_is_still_read(self):
+        """The bug this parser had for its whole life.
+
+        pytest writes "1 failed, 1 passed". The shape here expected
+        "N passed" with the failures optional and afterwards, so it
+        matched the passing half of that line and reported one test and
+        nothing wrong - a green baseline for a suite with a real failure
+        in it. Measured on a two-test project, not imagined.
+        """
+        assert read_test_counts(PYTEST_FAILING) == (2, 1, 0)
+
+    def test_the_summary_does_not_have_to_be_the_last_line(self):
+        """uv prints a warning after it; a seed plugin prints before."""
+        assert read_test_counts(PYTEST_FAILING + "\nnothing to do with tests\n") == (
+            2,
+            1,
+            0,
+        )
+
+    def test_colour_does_not_hide_the_numbers(self):
+        assert read_test_counts(PYTEST_COLOURED) == (5, 2, 0)
+
+    def test_an_error_is_counted_as_a_failure(self):
+        """A fixture that raised did not leave a green suite behind."""
+        assert read_test_counts(PYTEST_ERROR) == (1, 1, 0)
 
     def test_go_counts_its_per_test_lines(self):
         assert read_test_counts(GO) == (4, 1, 1)

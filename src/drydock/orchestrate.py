@@ -18,7 +18,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
-from . import blame, probe
+from . import blame, boundary, probe
 from .agent import BudgetExceeded
 from .critic import Verdict as Seen
 from .critic import look as look_at_it
@@ -1165,6 +1165,15 @@ def execute(
     policy = policy or of(None)
     repo_path = Path(run.repo)
     repo = Repo(repo_path)
+
+    # Measured here, once, and written into the record. Whether the
+    # boundary around a worker holds is a fact about this machine at the
+    # time the work ran, and a run read back next week must say what was
+    # true then rather than what is true now. The refusal, when there is
+    # one, happens where a worker is started - see `boundary.require`.
+    run.boundary = boundary.proof(repo_path).say()
+    if on_event:
+        on_event("boundary", run.boundary)
 
     if run.integration_error:
         raise GitError(run.integration_error)

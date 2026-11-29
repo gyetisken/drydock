@@ -14,7 +14,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import money, solo
+from . import deliver, money, outcome, solo
 from .analyst import baseline, survey
 from .detect import detect, installed, is_empty
 from .engines import stop_workers
@@ -254,29 +254,6 @@ def _by_station(run) -> str:
     return "\n".join(lines)
 
 
-def _evidence(run) -> str:
-    """What was asked and who checked it, counted.
-
-    One line, because the point is the difference between the two
-    numbers rather than the entries themselves: a run where everything
-    is `self-reported` passed the same gates as one where everything is
-    `check passed`, and used to read identically.
-    """
-    from .evidence import NOT_VERIFIED, PASSED, SELF_REPORTED
-
-    held: dict[str, int] = {}
-    for result in run.results:
-        for line in result.evidence or []:
-            status = line.get("status", "")
-            held[status] = held.get(status, 0) + 1
-    if not held:
-        return ""
-    order = [PASSED, SELF_REPORTED, NOT_VERIFIED]
-    parts = [f"{held[k]} {k}" for k in order if held.get(k)]
-    parts += [f"{v} {k}" for k, v in held.items() if k not in order]
-    return "  evidence: " + ", ".join(parts)
-
-
 def _spend(run) -> str:
     """The line that names a run at the end of a stage."""
     note = ""
@@ -313,7 +290,10 @@ def _read_and_plan_in_one(run, repo, chain, skills, policy, args) -> int:
     from .detect import count, has_a_face
     from .start import begin
 
-    if solo.wanted():
+    # The profile, rather than the default argument. This function is
+    # only reached on a fast run today, and a reader should not have to
+    # know that to know which path is taken.
+    if solo.wanted(policy.profile):
         return _one_agent(run, repo, chain, policy)
 
     empty = is_empty(chain)
@@ -419,29 +399,21 @@ def _cmd_do(args) -> int:
     args.task = _a_task(getattr(args, "task", None))
     args.repo = str(repo)
 
-    # Said rather than assumed. `DRYDOCK_SOLO` is a fast-profile
-    # experiment: the single-agent path is chosen inside `survey` when
-    # the effective profile is fast, and a run that something raised -
-    # a migration, a change to who is allowed in - is still planned the
-    # ordinary way. Without this line that happens silently, and a
-    # person who set the flag believes they got one agent when they got
-    # four stations.
-    if solo.wanted():
-        from .policy import at_least, floor_for, of
-        from .settings import Settings
+    # Which of the two paths this run takes, said before it starts. A
+    # `fast` run hands the task to one agent; anything else plans it
+    # first, and so does `DRYDOCK_PLANNED=1`. Without this line a run
+    # that was raised to deep by its own risk floor looks identical to
+    # one that chose it.
+    from .policy import at_least, floor_for, of
+    from .settings import Settings
 
-        raised = floor_for(args.task)
-        policy = at_least(
-            of(getattr(args, "profile", "") or Settings.load().profile), raised.floor
-        )
-        if policy.profile != FAST:
-            print(
-                f"DRYDOCK_SOLO is set, but this run is {policy.profile}"
-                + (f" ({raised.why})" if raised else "")
-                + ". The single agent is a fast-profile experiment, so the "
-                "planned path is being used. Pass --profile fast to ask for "
-                "the other one, where nothing has raised it."
-            )
+    raised = floor_for(args.task)
+    policy = at_least(
+        of(getattr(args, "profile", "") or Settings.load().profile), raised.floor
+    )
+    why = solo.why_it_planned(policy.profile)
+    if why:
+        print(f"\n{why}" + (f" ({raised.why})" if raised else ""))
 
     said = _cmd_survey(args)
     if said:
@@ -557,10 +529,8 @@ def _cmd_run(args) -> int:
         print(
             f"  {result.item.id:>2}. {MARK[result.outcome.value]:<9} {result.note[:70]}"
         )
-    print(f"\n{len(run.results)}/{len(run.plan.items)} items   {_spend(run)}")
-    said = _evidence(run)
-    if said:
-        print(said)
+    print(f"\n{outcome.block(run)}\n")
+    print(_spend(run))
     said = _by_station(run)
     if said:
         print(said)
@@ -589,27 +559,120 @@ def _cmd_app(args) -> int:
 
 
 def _cmd_show(args) -> int:
+    """A run, read back: how it ended, then what it was working from.
+
+    The block first, because the question somebody opens this to answer
+    is whether the change is on their branch - and that used not to be
+    printed anywhere at all. Empty sections are left out rather than
+    printed as a heading and a zero: a fast run has no findings and no
+    risks by design, and three empty headings made it look broken.
+    """
     run = _the_run(args.run)
-    print(f"{run.id}  {run.task}")
-    print(f"repo {run.repo}")
+    print(outcome.block(run))
+
+    asked = [
+        f"  - {line.get('requirement', '')[:88]}\n      {line.get('status', '')}"
+        f", {line.get('provenance', '')}"
+        + (f" ({line['pointer']})" if line.get("pointer") else "")
+        for result in run.results
+        for line in result.evidence or []
+    ]
+    if asked:
+        print("\nWHAT WAS ASKED, AND WHO CHECKED IT")
+        print("\n".join(asked))
+
     if run.baseline:
         print(
-            f"baseline: {run.baseline.tests_run} tests, {run.baseline.tests_failed} failing"
+            f"\nbefore the run: {run.baseline.tests_run} tests, "
+            f"{run.baseline.tests_failed} failing"
         )
-    if run.inventory:
+    if run.inventory and run.inventory.findings:
         print(f"\nFINDINGS ({len(run.inventory.findings)})")
         for f in run.inventory.findings:
             print(_wrap(f, "  - ")[:400])
+    if run.inventory and run.inventory.risks:
         print(f"\nRISKS ({len(run.inventory.risks)})")
         for r in run.inventory.risks:
             print(_wrap(r, "  ! ")[:400])
-    if run.plan:
+    if run.plan and len(run.plan.items) > 1:
         print(f"\nPLAN ({len(run.plan.items)} items)")
         for item in run.plan.items:
             print(f"  {item.id:>2}. {item.title}")
     if money.shown():
         print(f"\n${run.cost:.2f}")
     return 0
+
+
+def _agreed(question: str, assume_yes: bool) -> bool:
+    """Whether somebody said yes to this, out loud.
+
+    `--yes` is the only way through without a terminal. A pipeline that
+    answers for the person is the thing this guards against: both of
+    these change a branch they did not ask to be changed, and one of
+    them deletes work.
+    """
+    if assume_yes:
+        print(f"{question} --yes was passed.")
+        return True
+    if not sys.stdin.isatty():
+        print(
+            f"{question}\n  Nothing was done: there is nobody here to ask. "
+            "Pass --yes to mean it."
+        )
+        return False
+    try:
+        said = input(f"{question} [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("\nnothing was done.")
+        return False
+    return said in ("y", "yes")
+
+
+def _cmd_accept(args) -> int:
+    """Put a run's work on the branch it came from, if somebody says so.
+
+    The plan is printed first and git is asked again inside `accept`, so
+    what is agreed to and what happens are the same thing even if the
+    tree changed in between. Nothing is pushed, nothing is opened, and
+    the run's branch stays where it is afterwards.
+    """
+    run = _the_run(args.run)
+    plan = deliver.accepting(run)
+    print(f"run {run.id}")
+    print(_wrap(run.task, "  "))
+    print(plan.say())
+    if not plan.ok:
+        return 1
+    if not _agreed("Merge this?", args.yes):
+        return 1
+    ok, said = deliver.accept(run)
+    print(f"\n{said}")
+    return 0 if ok else 1
+
+
+def _cmd_discard(args) -> int:
+    """Delete a run's branch, if somebody says so.
+
+    What is lost is printed before the question, because the commits on
+    that branch are not anywhere else.
+    """
+    run = _the_run(args.run)
+    plan = deliver.discarding(run)
+    print(f"run {run.id}")
+    print(_wrap(run.task, "  "))
+    print(plan.say())
+    if not plan.ok:
+        return 1
+    question = (
+        "Delete it? The commits above are not anywhere else."
+        if plan.destroys
+        else "Delete it?"
+    )
+    if not _agreed(question, args.yes):
+        return 1
+    ok, said = deliver.discard(run)
+    print(f"\n{said}")
+    return 0 if ok else 1
 
 
 def refresh_skills(which: str | None, about: str, write: bool, model: str) -> None:
@@ -747,6 +810,16 @@ def main() -> None:
 
     k = sub.add_parser("skills", help="list installed skills")
     k.set_defaults(func=_cmd_skills)
+
+    a = sub.add_parser("accept", help="merge a run's work onto your branch")
+    a.add_argument("--run")
+    a.add_argument("--yes", action="store_true", help="do not ask")
+    a.set_defaults(func=_cmd_accept)
+
+    x = sub.add_parser("discard", help="delete a run's branch")
+    x.add_argument("--run")
+    x.add_argument("--yes", action="store_true", help="do not ask")
+    x.set_defaults(func=_cmd_discard)
 
     w = sub.add_parser("show", help="print a run")
     w.add_argument("--run")

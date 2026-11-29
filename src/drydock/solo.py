@@ -29,7 +29,18 @@ commit, the revert, the retry, the budget, the risk floor, the
 confinement - works on items and keeps working, untouched, because what
 it is handed is still an item.
 
-Off unless `DRYDOCK_SOLO=1`. The existing path is what runs otherwise.
+This is what a `fast` run does. It was `DRYDOCK_SOLO=1` for as long as
+it took to measure, and the measurement is in the paragraph above: the
+planning call derived facts the engineer then derived again for itself.
+`balanced` and `deep` still plan, because a plan is worth paying for
+when being wrong is expensive, and that is what those profiles are for.
+
+The way back is `DRYDOCK_PLANNED=1`, which puts the planning call in
+front of the work on every profile. It is kept because one measurement
+on one repository is not enough to delete a path that worked for
+months, and because the first thing anybody needs when this turns out
+to be wrong somewhere nobody looked is a way to run the old thing
+without reinstalling anything.
 """
 
 import os
@@ -37,15 +48,60 @@ import os
 from .detect import Toolchain
 from .models import Item, Plan
 
+# How this was turned on while it was an experiment. Still read, and
+# still means yes, so a machine that has it set in a shell profile keeps
+# working - it just no longer has anything to turn on.
 FLAG = "DRYDOCK_SOLO"
+
+# The way back to a planning call before the work, on any profile.
+BACK = "DRYDOCK_PLANNED"
+
+# The profile that works this way. The others plan.
+ALONE = "fast"
 
 # Long enough to say what the job is, short enough to read in a list.
 TITLE = 72
 
 
-def wanted() -> bool:
-    """Whether this run takes the single-agent path."""
-    return os.environ.get(FLAG, "") == "1"
+def wanted(profile: str = ALONE) -> bool:
+    """Whether this run hands the task to one agent.
+
+    The default for `fast`, and never for `balanced` or `deep`.
+    `DRYDOCK_PLANNED=1` turns it off everywhere - the documented way
+    back to the path that plans first.
+    """
+    if _turned_off():
+        return False
+    return (profile or ALONE).strip().lower() == ALONE
+
+
+def _turned_off() -> bool:
+    """Whether somebody asked for the planning call back.
+
+    Two spellings, because both are things somebody will have typed:
+    the flag that turns it on set to `0`, from the months when that was
+    how it was switched, and the one that names what it does.
+    """
+    return os.environ.get(BACK, "") == "1" or os.environ.get(FLAG, "").strip() == "0"
+
+
+def why_it_planned(profile: str = ALONE) -> str:
+    """Why this run planned first, when it did. Empty when it did not.
+
+    So a run that took the other path says which of the two reasons it
+    was, rather than leaving somebody to guess whether their flag
+    worked.
+    """
+    if wanted(profile):
+        return ""
+    if _turned_off():
+        return (
+            f"{BACK}=1 or {FLAG}=0 is set, so the task was planned before it was worked"
+        )
+    return (
+        f"this run is {profile}, and {profile} plans the work before doing "
+        "it. Only fast hands the task straight to one agent."
+    )
 
 
 def _title(task: str) -> str:

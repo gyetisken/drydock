@@ -63,8 +63,15 @@ def a_session(task: str, repo: Path) -> Session:
 
 class TestTheStraightItemSaysWhetherAnybodyLooks:
     def test_it_is_set_from_the_same_signal_the_planned_path_uses(self):
+        """Set on the item the straight path builds, whoever built it.
+
+        The item used to be written out field by field here. It comes
+        from `solo.one_item` now - one function builds every one-item
+        plan in this program - and that function deliberately leaves
+        this field unset, so the straight path still has to answer it.
+        """
         source = inspect.getsource(session.Session._work)
-        assert "worth_looking_at=self._has_a_face()," in source
+        assert "worth_looking_at = self._has_a_face()" in source
 
     def test_it_is_set_on_the_item_rather_than_by_widening_a_rule(self):
         """The fix is the item answering for itself. `_worth_a_look` is

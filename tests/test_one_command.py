@@ -134,33 +134,48 @@ class TestOneCommandReusesTheOthers:
         assert "--profile" in said
 
 
-class TestSoloDoesNotFallIntoTheOldStagesQuietly:
-    def test_it_says_so_when_the_profile_is_not_fast(
-        self, project, monkeypatch, capsys
-    ):
-        """The accident this guards: the stored default is balanced, so
-        `DRYDOCK_SOLO=1 drydock do` would plan the old way and look
-        like the single-agent path."""
-        monkeypatch.setenv(solo.FLAG, "1")
+class TestItSaysWhichPathItIsTaking:
+    """One agent is what `fast` does. Anything else plans first, and
+    `do` says which it was before the work starts.
+
+    The accident this guards has not changed, only its direction: the
+    stored default is `balanced`, so somebody typing `drydock do` and
+    expecting one agent gets a planning call - and used to get it with
+    nothing said.
+    """
+
+    def test_it_says_so_when_the_profile_plans(self, project, monkeypatch, capsys):
+        monkeypatch.delenv(solo.BACK, raising=False)
         monkeypatch.setattr(cli, "_cmd_survey", lambda args: 7)
         args = argparse.Namespace(repo=str(project), task="fix it", profile="balanced")
         assert cli._cmd_do(args) == 7
         said = capsys.readouterr().out
-        assert "DRYDOCK_SOLO is set" in said
-        assert "balanced" in said
+        assert "balanced plans the work" in said
 
-    def test_it_says_nothing_when_the_profile_is_fast(
+    def test_it_says_nothing_when_one_agent_takes_it(
         self, project, monkeypatch, capsys
     ):
-        monkeypatch.setenv(solo.FLAG, "1")
+        monkeypatch.delenv(solo.BACK, raising=False)
+        monkeypatch.delenv(solo.FLAG, raising=False)
         monkeypatch.setattr(cli, "_cmd_survey", lambda args: 7)
         args = argparse.Namespace(repo=str(project), task="fix it", profile="fast")
         cli._cmd_do(args)
-        assert "DRYDOCK_SOLO is set" not in capsys.readouterr().out
+        assert "plans the work" not in capsys.readouterr().out
+
+    def test_the_way_back_is_named_when_it_is_what_happened(
+        self, project, monkeypatch, capsys
+    ):
+        """Somebody who set the flag months ago should be told it is why
+        their run planned, rather than left to wonder."""
+        monkeypatch.setenv(solo.BACK, "1")
+        monkeypatch.setattr(cli, "_cmd_survey", lambda args: 7)
+        args = argparse.Namespace(repo=str(project), task="fix it", profile="fast")
+        cli._cmd_do(args)
+        assert solo.BACK in capsys.readouterr().out
 
     def test_a_raised_task_is_named_as_raised(self, project, monkeypatch, capsys):
         """Risk escalation still decides, and the reason is printed."""
-        monkeypatch.setenv(solo.FLAG, "1")
+        monkeypatch.delenv(solo.BACK, raising=False)
         monkeypatch.setattr(cli, "_cmd_survey", lambda args: 7)
         args = argparse.Namespace(
             repo=str(project),
@@ -172,17 +187,24 @@ class TestSoloDoesNotFallIntoTheOldStagesQuietly:
         assert "deep" in said
         assert "migration" in said
 
-    def test_the_flag_still_routes_inside_survey(self):
-        """`do` does not choose the single agent itself - it is chosen
-        where it always was, so the two entry points cannot diverge."""
-        assert "solo.wanted()" in inspect.getsource(cli._read_and_plan_in_one)
+    def test_the_choice_is_still_made_inside_survey(self):
+        """`do` says which path this is. It does not take it: that is
+        decided where it always was, so the two entry points cannot
+        diverge."""
+        assert "solo.wanted(" in inspect.getsource(cli._read_and_plan_in_one)
         assert "_one_agent(" in inspect.getsource(cli._read_and_plan_in_one)
+        assert "_one_agent(" not in inspect.getsource(cli._cmd_do)
 
-    def test_solo_is_still_off_by_default(self, monkeypatch):
+    def test_one_agent_is_the_default_for_fast(self, monkeypatch):
         monkeypatch.delenv(solo.FLAG, raising=False)
-        assert solo.wanted() is False
+        monkeypatch.delenv(solo.BACK, raising=False)
+        assert solo.wanted("fast") is True
+        assert solo.wanted("deep") is False
 
 
-def test_the_fast_profile_constant_is_what_do_compares_against():
-    assert "policy.profile != FAST" in inspect.getsource(cli._cmd_do)
-    assert FAST == "fast"
+def test_the_fast_profile_constant_is_what_the_two_agree_on():
+    """`do` resolves the profile the same way `survey` does, and `solo`
+    compares against the same word."""
+    assert "at_least(" in inspect.getsource(cli._cmd_do)
+    assert "floor_for(" in inspect.getsource(cli._cmd_do)
+    assert FAST == solo.ALONE == "fast"

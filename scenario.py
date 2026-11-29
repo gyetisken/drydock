@@ -18,6 +18,7 @@ from pathlib import Path
 
 from drydock.models import Baseline, Item, Plan
 from drydock.orchestrate import execute
+from drydock.policy import BALANCED, of
 from drydock.run import Run
 
 SHAPES = {
@@ -81,7 +82,10 @@ def main() -> int:
         run,
         engine="claude",
         model="opus",
-        reviewing=True,
+        # The profile, which is what decides whether a reviewer reads
+        # the diff. `reviewing=True` was this argument's name two
+        # signatures ago and had become a TypeError.
+        policy=of(BALANCED),
         on_item=lambda item, phase: print(f"  item {item.id} {phase}", flush=True),
         on_gate=lambda item, who, ok, note: print(
             f"\n  {who.upper()} {'passed' if ok else 'refused'}\n  {note[:400]}\n",

@@ -84,7 +84,7 @@ class TestTheFloorIsReadWhereTheDecisionIsMade:
         """The straight path builds its own one-item plan. Reading the
         floor after that would be reading it too late."""
         assert SESSION.index('if self.stop_after == "straight" and self.floor:') < (
-            SESSION.index('summary="One change, done directly."')
+            SESSION.index("solo.one_item(")
         )
 
     def test_the_floor_still_raises_the_policy_as_well(self):
@@ -100,7 +100,10 @@ class TestTheThreeDepthsExist:
         # and a comment explaining why the item now says whether anybody
         # looks at it pushed the call past the end of the slice.
         block = SESSION[SESSION.index('if self.stop_after == "straight":') :][:3200]
-        assert "self.run.plan = Plan(" in block
+        # The plan is built here, by the function the command line uses
+        # for the same job. It was written out field by field in this
+        # block until the two spellings were made one.
+        assert "self.run.plan = solo.one_item(" in block
         assert "begin(" not in block
         assert "self.work_the_plan()" in block
 

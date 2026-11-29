@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import netjail
+from . import boundary, netjail
 from .netjail import TOOLCHAIN
 from .route import LOOK, WEB
 
@@ -862,6 +862,17 @@ def _confinement(
     everything outside also covers the repository, and deny wins over allow.
     A PreToolUse hook can, because it sees the actual path.
     """
+    # Shown to hold, not merely written down. `boundary` runs the
+    # profile a worker runs under and tries to read a file outside the
+    # project with it; a settings block that is silently ignored is the
+    # failure this program cannot otherwise see. It raises where the
+    # boundary is measurably absent, which is the only safe answer:
+    # worker code is about to run.
+    try:
+        boundary.require(repo)
+    except boundary.NotProven as exc:
+        raise CannotConfine(str(exc)) from None
+
     if sys.platform not in CAN_BE_CONFINED:
         # Fail safely rather than quietly running unrestricted. A
         # confinement that is not there is worse than none, because the

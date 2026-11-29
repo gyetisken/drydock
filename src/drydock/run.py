@@ -169,6 +169,13 @@ class Run(BaseModel):
     # is one.
     anchor: str = ""
 
+    # What was measured about the boundary around a worker when this run
+    # worked, in its own words. Kept on the record rather than asked
+    # again at reading time: "the boundary holds here now" is not an
+    # answer about a run that happened on a different machine, or before
+    # an upgrade took `sandbox-exec` away.
+    boundary: str = ""
+
     @classmethod
     def start(cls, repo: Path, task: str, skills: list[str] | None = None) -> "Run":
         # Local, like everything else anybody reads. The offset is kept in

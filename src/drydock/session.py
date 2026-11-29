@@ -31,7 +31,7 @@ from .events import Feed
 from .inspect import look
 from .intent import is_small_talk
 from .memory import Memory
-from .models import Inventory, Item, Plan
+from .models import Inventory
 from .orchestrate import execute
 from .pace import from_log
 from .planner import plan
@@ -346,31 +346,32 @@ class Session:
                 self.stop_after = "planner"
 
             if self.stop_after == "straight":
-                self.run.plan = Plan(
-                    summary="One change, done directly.",
-                    items=[
-                        Item(
-                            id=1,
-                            title=self.task,
-                            plain=self.task,
-                            rationale="Asked for directly, with no plan.",
-                            files=[],
-                            # Whether anybody will look at the result.
-                            # Left unset, `_worth_a_look` fell back to the
-                            # item's files - and this item has none, so it
-                            # answered no for every straight run including
-                            # every website. The policy had already asked
-                            # for two self-looks and they were discarded
-                            # here, silently, before the engineer was
-                            # called. One engineer spent part of its item
-                            # trying to install a headless browser and
-                            # then wrote "the layout is therefore reasoned
-                            # rather than seen" in its own findings.
-                            worth_looking_at=self._has_a_face(),
-                            verify_with="tests" if b.tests_run else "build",
-                        )
-                    ],
-                )
+                # The same one-item plan the command line builds, by the
+                # same function. These were two hand-written plans that
+                # agreed by coincidence: this one and `solo.one_item`,
+                # which is what a fast run on the command line gets. One
+                # function, so the office and the terminal cannot mean
+                # different things by "no plan".
+                from . import solo
+
+                self.run.plan = solo.one_item(self.run.brief, chain)
+                only = self.run.plan.items[0]
+                # Whether anybody will look at the result. Left unset,
+                # `_worth_a_look` fell back to the item's files - and
+                # this item has none, so it answered no for every
+                # straight run including every website. The policy had
+                # already asked for two self-looks and they were
+                # discarded here, silently, before the engineer was
+                # called. One engineer spent part of its item trying to
+                # install a headless browser and then wrote "the layout
+                # is therefore reasoned rather than seen" in its own
+                # findings.
+                only.worth_looking_at = self._has_a_face()
+                # Measured rather than inferred from the toolchain: a
+                # project with a test command and no tests in it is
+                # verified by its build, and the baseline is the thing
+                # that already counted.
+                only.verify_with = "tests" if b.tests_run else "build"
                 self.run.save()
                 for who in ("Analyst", "Architect", "Designer", "Planner"):
                     self.feed.emit(
@@ -430,7 +431,12 @@ class Session:
             # should be taken out once there is a second.
             from . import solo
 
-            if solo.wanted():
+            # The profile decides. One agent is what `fast` means now;
+            # `balanced` and `deep` plan, and `DRYDOCK_PLANNED=1` plans
+            # on any of them. Passing the profile is the whole fix: this
+            # used to read an environment variable and nothing else, so
+            # turning the experiment on turned it on for a deep run too.
+            if solo.wanted(self.policy.profile):
                 self._one_agent(chain, auto_run)
                 return
 

@@ -14,12 +14,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 
-from . import crew, intent, preview, publish, version
+from . import crew, deliver, intent, outcome, preview, publish, version
 from .commands import available, match
 from .engines import stop_workers
 from .pace import events_in
 from .repo import GitError, Repo
-from .run import Run
+from .run import Run, runs
 from .session import Session
 from .settings import Settings
 from .skills import load as load_skill
@@ -240,9 +240,11 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <label class="choice">
         <input type="checkbox" id="auto-pr">
         <span><b>Open a draft pull request</b>
-        <i>The only thing drydock does that leaves this machine. A draft, on
-        the run's own branch, only when something landed, carrying what each
-        gate said. Off, and the work is still on its branch.</i></span>
+        <i>The only thing drydock does that leaves this machine, and so it
+        is off until you turn it on. A draft, on the run's own branch, only
+        when something landed, carrying what each gate said. Off, the work
+        is on its branch and the button at the end of a run opens one when
+        you want it.</i></span>
       </label>
     </section>
 
@@ -792,6 +794,80 @@ def close_preview(body: Preview) -> dict:
     return {"ok": True, "stopped": preview.stop(Path(body.project))}
 
 
+class Delivering(BaseModel):
+    """A request to take a run's work, or to throw it away.
+
+    `confirm` is required and must be true. Nothing here happens as a
+    side effect of opening a page or of a request that arrived twice:
+    one of these changes the branch somebody is working on and the other
+    deletes commits that are nowhere else.
+    """
+
+    run: str
+    confirm: bool = False
+
+
+@app.get("/api/delivery/{run_id}")
+def delivery(run_id: str) -> dict:
+    """What accepting or discarding this run would do, before either.
+
+    Both plans at once, because the office shows them side by side and
+    asking git twice is cheaper than being wrong about one of them.
+    """
+    try:
+        run = Run.load(run_id)
+    except (OSError, ValueError):
+        return {"ok": False, "reason": "no such run"}
+    taking, dropping = deliver.accepting(run), deliver.discarding(run)
+    return {
+        "ok": True,
+        "standing": asdict(deliver.standing(run)),
+        "accept": asdict(taking),
+        "discard": asdict(dropping),
+    }
+
+
+@app.post("/api/accept")
+def accept_run(body: Delivering) -> JSONResponse:
+    """Merge a run's branch onto the branch it came from.
+
+    No push, no pull request, no remote. The merge itself is
+    `deliver.accept`, which asks git again rather than trusting the plan
+    the page was shown - a tree can be made dirty between the two.
+    """
+    try:
+        run = Run.load(body.run)
+    except (OSError, ValueError):
+        return JSONResponse({"ok": False, "reason": "no such run"}, status_code=404)
+    if not body.confirm:
+        return JSONResponse(
+            {"ok": False, "reason": "this has to be confirmed"}, status_code=400
+        )
+    ok, said = deliver.accept(run)
+    return JSONResponse(
+        {"ok": ok, "reason": said, "standing": asdict(deliver.standing(run))},
+        status_code=200 if ok else 400,
+    )
+
+
+@app.post("/api/discard")
+def discard_run(body: Delivering) -> JSONResponse:
+    """Delete a run's branch. Nothing else is touched."""
+    try:
+        run = Run.load(body.run)
+    except (OSError, ValueError):
+        return JSONResponse({"ok": False, "reason": "no such run"}, status_code=404)
+    if not body.confirm:
+        return JSONResponse(
+            {"ok": False, "reason": "this has to be confirmed"}, status_code=400
+        )
+    ok, said = deliver.discard(run)
+    return JSONResponse(
+        {"ok": ok, "reason": said, "standing": asdict(deliver.standing(run))},
+        status_code=200 if ok else 400,
+    )
+
+
 class Publishing(BaseModel):
     run: str
     draft: bool = True
@@ -821,7 +897,7 @@ def publish_run(body: Publishing) -> JSONResponse:
     ok, said = publish.open_pull_request(
         repo,
         run,
-        publish.evidence_from(run, Path("runs") / f"{run.id}.log"),
+        publish.evidence_from(run, runs() / f"{run.id}.log"),
         url=live.url if live else "",
         draft=body.draft,
     )
@@ -923,11 +999,16 @@ def one_run(run_id: str) -> dict:
             }
             for r in run.results
         ],
+        # Where the work actually is, what it changed, what was checked
+        # and what can be done about it - the same `outcome.summary` the
+        # command line renders. The office used to print a board and
+        # never say whether the change was on anybody's branch.
+        "outcome": outcome.summary(run),
         # What each station did, read back out of the event log. Without
         # this the office for a finished run showed nine idle desks: the
         # live stream is gone with the process that served it, and reading
         # the thread back never touched the room at all.
-        "crew": crew.what_each_did(events_in(Path("runs") / f"{run.id}.log")),
+        "crew": crew.what_each_did(events_in(runs() / f"{run.id}.log")),
     }
 
 

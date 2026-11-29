@@ -19,8 +19,28 @@ _MAVEN = re.compile(
     re.MULTILINE,
 )
 
-# pytest's summary line.
-_PYTEST = re.compile(r"(\d+) passed(?:,\s*(\d+) failed)?(?:,\s*(\d+) skipped)?")
+# Colour, as every one of these runners writes it. Stripped before
+# anything is matched: a pattern with `\s+` in it does not survive an
+# escape sequence landing between a word and its number.
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+
+# pytest's summary line, in whatever order it puts the words.
+#
+# It leads with the failures when there are any - "1 failed, 1 passed" -
+# and the shape here used to be "N passed, optionally N failed". So that
+# line read as one passing test and nothing wrong. Measured on a
+# two-test project with one real bug in it: the baseline came back
+# green, 1 test, 0 failing, and the count the whole guarantee rests on
+# was the count of a suite that does not exist.
+#
+# The line is found first and then every number on it is read, so the
+# order stops mattering. The last such line is the summary: uv prints a
+# warning after it, and `-p no:randomly` prints a seed before it.
+_PYTEST_LINE = re.compile(
+    r"^.*?\b\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b.*$",
+    re.MULTILINE,
+)
+_PYTEST_WORD = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)\b")
 
 # node:test's TAP-ish summary block.
 _NODE = re.compile(
@@ -55,6 +75,7 @@ def read_test_counts(output: str) -> tuple[int, int, int]:
     # starts with test_, including a function imported into a test module,
     # and then reports it as an error with a missing fixture.
     """Return (run, failed, skipped). Zeros when nothing can be read."""
+    output = _COLOUR.sub("", output or "")
     totals = _MAVEN.findall(output)
     if totals:
         # Surefire prints a line per class and then one grand total. The last
@@ -85,11 +106,28 @@ def read_test_counts(output: str) -> tuple[int, int, int]:
         total = int(match.group(4))
         return total, failed, skipped
 
-    if match := _PYTEST.search(output):
-        passed = int(match.group(1))
-        failed = int(match.group(2) or 0)
-        skipped = int(match.group(3) or 0)
-        return passed + failed, failed, skipped
+    if lines := _PYTEST_LINE.findall(output):
+        counted: dict[str, int] = {}
+        for number, word in _PYTEST_WORD.findall(lines[-1]):
+            # "1 error" and "2 errors" are the same word. An error is a
+            # test that did not get to run, which is a failure: a
+            # fixture that raised takes its tests with it and the suite
+            # is not green.
+            word = "failed" if word.startswith("error") else word
+            counted[word] = counted.get(word, 0) + int(number)
+        failed = counted.get("failed", 0)
+        skipped = counted.get("skipped", 0)
+        # An expected failure ran. It is not a failure and it is not
+        # nothing, so it counts towards the total and towards neither of
+        # the other two.
+        run = (
+            failed
+            + counted.get("passed", 0)
+            + counted.get("xfailed", 0)
+            + counted.get("xpassed", 0)
+        )
+        if run or skipped:
+            return run, failed, skipped
 
     outcomes = _GO.findall(output)
     if outcomes:

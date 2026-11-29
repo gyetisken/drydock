@@ -17,16 +17,21 @@ def _home() -> Path:
 
 @dataclass
 class Settings:
-    # Open a draft pull request when a run finishes.
+    # Push the branch and open a draft pull request when a run finishes.
     #
-    # On by default because a run that ends on a local branch nobody can see
-    # is a run that ends in the terminal, which is the thing this exists to
-    # avoid. A draft, because a draft is a place to look rather than a
-    # request for somebody's time - and it is opened only when at least one
-    # item actually landed, on the run's own branch, never on the default
-    # one. Turn it off and everything else is unchanged; the branch is there
-    # either way.
-    publish_when_done: bool = True
+    # Off by default. It was on, for a reason that still holds - a run
+    # ending on a local branch nobody can see is a run that ended in the
+    # terminal - but "on by default" meant finished work left the machine
+    # without anybody asking for it, and a push is the one thing in here
+    # that cannot be undone from here: a draft pull request on somebody
+    # else's repository has been seen by then, and `git push --delete` is
+    # not a retraction.
+    #
+    # So the default is the local answer. `drydock accept` puts the work
+    # on the branch it came from; the office's "Open a pull request"
+    # button does this, deliberately, when that is what somebody wants.
+    # Turning this on restores the old behaviour exactly.
+    publish_when_done: bool = False
 
     # How much ceremony a job gets unless it says otherwise.
     #

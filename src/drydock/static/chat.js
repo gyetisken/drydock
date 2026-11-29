@@ -290,6 +290,78 @@ function whatDidNot(e) {
   </div>`;
 }
 
+// Taking the work, or throwing it away. The two things a finished run
+// has always needed and never offered: until this existed the office
+// said "nothing touched your main branch" and left somebody to finish
+// the job in a terminal.
+//
+// Both ask twice. The first press says what would happen - which branch,
+// how many commits, how many files - and the second one does it. Nothing
+// here pushes, opens a pull request or touches a remote; that is the row
+// above this one, and it is a different decision.
+async function offerDelivery(msg, runId) {
+  const row = msg.querySelector("#deliver-row");
+  if (!row) return;
+  const d = await (await fetch("/api/delivery/" + runId)).json();
+  if (!d.ok) return;
+  row.style.display = "flex";
+
+  const draw = () => {
+    const take = d.accept, drop = d.discard;
+    if (!take.ok && !drop.ok) {
+      row.innerHTML = `<span class="hint">${esc(take.why)}</span>`;
+      return;
+    }
+    row.innerHTML = `
+      ${take.ok ? `<button class="btn" data-take>Put it on
+        <code>${esc(take.onto)}</code></button>` : ""}
+      ${drop.ok ? `<button class="btn small ghost" data-drop>Throw it
+        away</button>` : ""}
+      <span class="hint" id="deliver-said">${esc(d.standing.why)}${
+        take.ok ? ` · ${take.commits.length} commit(s),
+        ${take.files.length} file(s)` : ""}</span>`;
+    const said = row.querySelector("#deliver-said");
+
+    // The second press. The plan is spelled out in the button itself, so
+    // what is agreed to and what happens are the same sentence.
+    const confirm = (btn, question, then) => {
+      btn.onclick = () => {
+        btn.textContent = question;
+        btn.classList.add("danger");
+        btn.onclick = then;
+      };
+    };
+
+    const send = async (what, btn) => {
+      row.querySelectorAll("button").forEach(b => { b.disabled = true; });
+      said.textContent = "asking git…";
+      const res = await fetch("/api/" + what, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run: runId, confirm: true }),
+      });
+      const out = await res.json();
+      if (!out.ok) {
+        row.innerHTML = `<span class="hint bad">${esc(out.reason)}</span>`;
+        return;
+      }
+      row.innerHTML = `<span class="hint">${esc(out.reason)}</span>`;
+    };
+
+    const take_btn = row.querySelector("[data-take]");
+    if (take_btn) {
+      confirm(take_btn, `Merge into ${take.onto} — press again`,
+              () => send("accept", take_btn));
+    }
+    const drop_btn = row.querySelector("[data-drop]");
+    if (drop_btn) {
+      confirm(drop_btn,
+              `Delete ${drop.commits.length} commit(s) — press again`,
+              () => send("discard", drop_btn));
+    }
+  };
+  draw();
+}
+
 async function offerPullRequest(msg, runId) {
   const row = msg.querySelector("#pr-row");
   if (!row) return;
@@ -859,6 +931,7 @@ const on = {
       ${whatDidNot(e)}
       ${e.integration_error
         ? `<p class="why bad">${esc(e.integration_error)}</p>` : ""}
+      <div class="actions" id="deliver-row" style="display:none"></div>
       <div class="pr" id="pr-row" style="display:none"></div>
       ${e.url ? `<div class="live-link">
         <span class="dot ok"></span>
@@ -874,7 +947,11 @@ const on = {
 
     // A finished run is only finished when somebody else can look at it.
     // Everything needed for that was recorded while the work happened.
-    if (e.done) offerPullRequest(msg, (S.key || "").replace(/-resumed$/, ""));
+    if (e.done) {
+      const id = (S.key || "").replace(/-resumed$/, "");
+      offerDelivery(msg, id);
+      offerPullRequest(msg, id);
+    }
 
     const stopper = msg.querySelector("#stop-preview");
     if (stopper) stopper.onclick = async () => {
@@ -1682,10 +1759,20 @@ async function replay(id, into) {
     return;
   }
   const landed = r.results.filter(x => x.outcome === "done").length;
-  put(`<div class="body"><p><b>${landed} of ${r.items.length} items
+  const o = r.outcome || {};
+  const last = put(`<div class="body"><p><b>${landed} of ${r.items.length} items
     landed.</b></p>
     <p class="why">Every item that landed is its own commit on the branch
-    <code>drydock/${esc(r.id)}</code>.</p></div>`);
+    <code>${esc(o.branch || "drydock/" + r.id)}</code>.
+    ${o.where ? esc(o.where.charAt(0).toUpperCase() + o.where.slice(1)) + "." : ""}</p>
+    ${o.files && o.files.length ? `<p class="why">Changed:
+      ${o.files.slice(0, 6).map(f => `<code>${esc(f)}</code>`).join(" ")}${
+      o.files.length > 6 ? ` and ${o.files.length - 6} more` : ""}</p>` : ""}
+    <div class="actions" id="deliver-row" style="display:none"></div></div>`);
+  // The same two buttons a job that just finished gets. A run read back
+  // two days later is the case where somebody is most likely to want
+  // them, and it was the one place they were missing.
+  if (landed) offerDelivery(last, r.id);
 }
 
 // A run whose plan has items with no result was cut off - the application
