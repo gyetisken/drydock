@@ -6,6 +6,7 @@ drydock show
 """
 
 import argparse
+import sys
 import textwrap
 import threading
 import time
@@ -124,8 +125,75 @@ def _say_profile(run, policy) -> None:
         print(f"profile: {policy.profile}")
 
 
+class Fault(Exception):
+    """Something the person can fix, said in a sentence.
+
+    Kept apart from every other exception on purpose. An expected
+    failure - a path that is not there, a task that is empty - should
+    read as an answer, and a programming error should still arrive with
+    its traceback, because a stack is the only thing that locates one.
+    Catching everything here would hide the second kind behind a polite
+    sentence, which is how a bug becomes a mystery.
+    """
+
+
+def _a_repository(raw: str | None) -> Path:
+    """The project to work in, or a sentence saying why there is not one.
+
+    Checked before anything else happens. A missing path used to reach
+    the code that starts a worker and die there with `TypeError:
+    expected str, bytes or os.PathLike object, not NoneType`, having
+    first written a run record for a job that could never begin -
+    measured, five junk records from five mistyped paths.
+    """
+    if not raw or not str(raw).strip():
+        raise Fault("name the project with --repo /path/to/it")
+    where = Path(str(raw)).expanduser()
+    try:
+        where = where.resolve()
+    except OSError as exc:
+        raise Fault(f"that path cannot be read: {exc}") from None
+    if not where.exists():
+        raise Fault(f"there is nothing at {where}")
+    if not where.is_dir():
+        raise Fault(f"{where} is a file, not a project directory")
+    if not (where / ".git").exists():
+        raise Fault(
+            f"{where} is not a git repository. drydock commits every change "
+            "and reverts the ones that fail, so it needs one.\n"
+            f"  git -C {where} init"
+        )
+    return where
+
+
+def _the_run(run_id: str | None):
+    """A run by id, or the most recent one, or a sentence.
+
+    A mistyped id used to arrive as `FileNotFoundError` naming a path
+    inside `~/.drydock`, which tells somebody nothing they can act on.
+    """
+    if not run_id:
+        return Run.latest()
+    try:
+        return Run.load(run_id)
+    except FileNotFoundError:
+        raise Fault(
+            f"there is no run called {run_id}. `drydock show` with no --run "
+            "prints the most recent one."
+        ) from None
+
+
+def _a_task(raw: str | None) -> str:
+    """What was asked, or a sentence saying nothing was."""
+    said = (raw or "").strip()
+    if not said:
+        raise Fault('say what to do: drydock do --repo <path> "fix the ..."')
+    return said
+
+
 def _cmd_survey(args) -> int:
-    repo = Path(args.repo).expanduser().resolve()
+    repo = _a_repository(getattr(args, "repo", None))
+    args.task = _a_task(getattr(args, "task", None))
     chain = detect(repo)
     skills = _chosen_skills(args.skill, chain)
     run = Run.start(repo, args.task, [s.name for s in skills])
@@ -338,8 +406,56 @@ def _one_agent(run, repo, chain, policy) -> int:
     return 0
 
 
+def _cmd_do(args) -> int:
+    """Read, plan and work it, in one command.
+
+    Nothing new underneath: it validates, then calls the same two
+    functions `survey` and `run` already are. The reason it exists is
+    that trying drydock meant learning three commands and carrying a
+    run id between them, which is two more than anybody will do before
+    deciding whether the thing is worth using.
+    """
+    repo = _a_repository(getattr(args, "repo", None))
+    args.task = _a_task(getattr(args, "task", None))
+    args.repo = str(repo)
+
+    # Said rather than assumed. `DRYDOCK_SOLO` is a fast-profile
+    # experiment: the single-agent path is chosen inside `survey` when
+    # the effective profile is fast, and a run that something raised -
+    # a migration, a change to who is allowed in - is still planned the
+    # ordinary way. Without this line that happens silently, and a
+    # person who set the flag believes they got one agent when they got
+    # four stations.
+    if solo.wanted():
+        from .policy import at_least, floor_for, of
+        from .settings import Settings
+
+        raised = floor_for(args.task)
+        policy = at_least(
+            of(getattr(args, "profile", "") or Settings.load().profile), raised.floor
+        )
+        if policy.profile != FAST:
+            print(
+                f"DRYDOCK_SOLO is set, but this run is {policy.profile}"
+                + (f" ({raised.why})" if raised else "")
+                + ". The single agent is a fast-profile experiment, so the "
+                "planned path is being used. Pass --profile fast to ask for "
+                "the other one, where nothing has raised it."
+            )
+
+    said = _cmd_survey(args)
+    if said:
+        return said
+    run = Run.latest()
+    if not run.plan or not run.plan.items:
+        print("\nnothing to work: no plan was produced.")
+        return 1
+    args.run = run.id
+    return _cmd_run(args)
+
+
 def _cmd_plan(args) -> int:
-    run = Run.load(args.run) if args.run else Run.latest()
+    run = _the_run(args.run)
     if not run.inventory:
         raise SystemExit("that run has no survey yet")
     repo = Path(run.repo)
@@ -389,9 +505,9 @@ MARK = {"done": "ok", "reverted": "REVERTED", "blocked": "BLOCKED", "skipped": "
 
 
 def _cmd_run(args) -> int:
-    run = Run.load(args.run) if args.run else Run.latest()
+    run = _the_run(args.run)
     if not run.plan:
-        raise SystemExit("that run has no plan yet")
+        raise Fault("that run has no plan yet. `drydock plan` makes one.")
 
     def on_item(item, phase):
         if phase == "start":
@@ -473,7 +589,7 @@ def _cmd_app(args) -> int:
 
 
 def _cmd_show(args) -> int:
-    run = Run.load(args.run) if args.run else Run.latest()
+    run = _the_run(args.run)
     print(f"{run.id}  {run.task}")
     print(f"repo {run.repo}")
     if run.baseline:
@@ -558,6 +674,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="drydock")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    d = sub.add_parser("do", help="read, plan and work it, in one command")
+    d.add_argument("task", help="what to do, in a sentence")
+    d.add_argument("--repo", required=True)
+    d.add_argument("--skill", action="append")
+    d.add_argument("--budget", type=float, default=0.0)
+    d.add_argument("--model")
+    d.add_argument("--profile", choices=["fast", "balanced", "deep"])
+    d.add_argument("--items", type=int, help="stop after this many items")
+    d.add_argument(
+        "--minutes", type=float, default=0.0, help="end the run after this long"
+    )
+    d.set_defaults(func=_cmd_do, run=None, again=False)
+
     s = sub.add_parser("survey", help="measure the repository and look around")
     s.add_argument("--repo", required=True)
     s.add_argument("--task", required=True)
@@ -624,4 +753,11 @@ def main() -> None:
     w.set_defaults(func=_cmd_show)
 
     args = parser.parse_args()
-    raise SystemExit(args.func(args))
+    try:
+        raise SystemExit(args.func(args))
+    except Fault as fault:
+        # One sentence, no stack. Anything that is not a Fault goes up
+        # with its traceback intact, because a programming error that
+        # reads as a polite message is a bug nobody can locate.
+        print(f"\n{fault}", file=sys.stderr)
+        raise SystemExit(2) from None

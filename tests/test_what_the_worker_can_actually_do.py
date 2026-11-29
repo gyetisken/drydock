@@ -161,9 +161,17 @@ def test_the_permission_mode_is_the_one_the_program_asked_for(tmp_path):
 
 def test_setting_sources_keeps_the_person_s_own_hooks_out(tmp_path):
     """A worker that loaded the operator's settings would run their
-    hooks and read their CLAUDE.md. Measured by comparing with a plain
-    start, which does load them."""
+    hooks and read their CLAUDE.md.
+
+    Asserted as a property rather than by comparing pool sizes. The
+    plain pool is whatever this machine has installed - plugins and
+    MCP servers move it - so `ours < theirs` measured the operator's
+    setup as much as the flags, and broke the day a plugin went away.
+    """
     theirs = _pool(tmp_path, [])
     ours = _pool(tmp_path, AS_DRYDOCK_RUNS_IT)
+    # The mode is ours, not the one a plain start falls into.
     assert ours["permissionMode"] != theirs["permissionMode"]
-    assert len(ours["tools"]) < len(theirs["tools"])
+    # And nothing of theirs came with it: no MCP server of the
+    # person's, which is the thing `--strict-mcp-config` is for.
+    assert not [name for name in ours["tools"] if name.startswith("mcp__")]

@@ -18,6 +18,75 @@ in a way nobody could see. It is harness engineering rather than a model
 project: the interesting part is not asking a model for code, it is what
 the program around it does with the answer. Expect the behaviour to move.
 
+## Quick start
+
+drydock drives the Claude Code CLI you are already signed in to. There is
+nothing else to configure.
+
+```sh
+# Claude Code, signed in. drydock uses your subscription, not an API key.
+claude --version
+
+# drydock itself, from a checkout
+git clone <this repo> && cd drydock && uv sync
+
+# one command: read the project, decide what to change, do it, check it
+uv run drydock do --repo ~/code/my-project "the invoice total rounds wrong, fix it"
+```
+
+Every change is one commit on a branch of its own. A change that fails a
+gate is reverted before the next one starts, and nothing lands on your
+default branch.
+
+`drydock do` is `survey`, `plan` and `run` in one. The three still exist
+and still work separately when you want to read a plan before it runs.
+
+### The experimental single-agent path
+
+```sh
+DRYDOCK_SOLO=1 uv run drydock do --repo ~/code/my-project --profile fast "..."
+```
+
+One Claude Code session gets the task directly, with no planning call
+before it. Measured on one multi-file refactor it was four times faster
+than the planned path and produced a result a reviewer disagreed with, so
+it is off by default and `--profile fast` is required - on any other
+profile drydock says so rather than quietly planning the old way.
+
+### Where things are kept
+
+`DRYDOCK_HOME` (default `~/.drydock`) holds run records, previews and this
+program's own state. Set it to keep several checkouts apart:
+
+```sh
+DRYDOCK_HOME=~/.drydock-work uv run drydock do --repo ... "..."
+```
+
+Run records written before this existed are still read from the checkout's
+own `runs/` directory.
+
+### What the sandbox does and does not do
+
+A worker runs under Claude Code's own operating-system sandbox, on by
+default: its home directory is closed for reading, writes are confined to
+the project, and a hook refuses any file tool pointed outside it. Verified
+by running it - a file in `~` is refused through the Read tool, through
+`cat`, and through `python -c "open(...)"`.
+
+Three limits worth knowing before you point it at anything sensitive:
+
+- **A sandbox that fails to start does not stop the run.** Claude Code
+  accepts a sandbox block it cannot apply and carries on. drydock refuses
+  to start a worker on a platform with no sandbox at all, but it cannot
+  tell you that a sandbox it asked for did not take.
+- **Outside your home directory is readable.** `/etc`, `/usr`, `/tmp` and
+  mounted volumes are not closed; closing them stops every process from
+  starting.
+- **`DRYDOCK_NETJAIL=1` adds the rest, and is off by default.** It wraps
+  the whole worker process rather than its shell commands, and closes the
+  network except for package registries and the Anthropic API. It is macOS
+  only, and it raises rather than running unconfined if it cannot be built.
+
 ## The problem it is built around
 
 An agent that edits a repository can make the suite green four ways:
