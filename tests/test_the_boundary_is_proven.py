@@ -111,6 +111,15 @@ class TestWhatIsActuallyEnforced:
 
 
 class TestWhenItCannotBeShown:
+    """What a boundary that does not hold looks like.
+
+    The first three force a profile and read what the prover makes of
+    it, so they only mean anything where there is a prover: on Linux
+    `proof` answers "cannot be proven here" before a profile is ever
+    written, which is the right answer and not the one under test.
+    """
+
+    @onlymac
     def test_a_profile_that_lets_the_probe_through_is_caught(
         self, project, monkeypatch
     ):
@@ -129,6 +138,7 @@ class TestWhenItCannotBeShown:
         assert not said.ok
         assert "configured and not enforced" in said.why
 
+    @onlymac
     def test_a_profile_that_denies_the_project_is_caught_too(
         self, project, monkeypatch
     ):
@@ -143,6 +153,7 @@ class TestWhenItCannotBeShown:
         assert not said.ok
         assert "broken profile" in said.why
 
+    @onlymac
     def test_no_sandbox_exec_is_not_a_boundary(self, project, monkeypatch):
         monkeypatch.setattr(boundary.shutil, "which", lambda name: None)
 
@@ -168,8 +179,21 @@ class TestWhenItCannotBeShown:
         assert "could not be shown to hold" in str(refused.value)
         assert "does not run worker code without one" in str(refused.value)
 
+    def test_the_answer_is_remembered(self, project):
+        """A worker is started per item and per retry, and each one asks.
+
+        True on every platform, which is why it is asserted on the
+        remembering rather than on the spawns: where there is nothing to
+        spawn there is still an answer, and it still must not be worked
+        out again.
+        """
+        assert boundary.proof(project) is boundary.proof(project)
+        boundary.forget()
+        assert boundary.proof(project) is not None
+
+    @onlymac
     def test_it_is_measured_once_and_remembered(self, project, monkeypatch):
-        """A worker is started per item and per retry."""
+        """And on macOS, where measuring means spawning something."""
         count = {"spawns": 0}
         real = boundary._under
 
@@ -191,6 +215,26 @@ class TestWhenItCannotBeShown:
         assert boundary.strict() is False
         monkeypatch.setenv(boundary.STRICT, "strict")
         assert boundary.strict() is True
+
+    def test_a_platform_that_cannot_prove_it_still_starts_a_worker(
+        self, project, monkeypatch
+    ):
+        """Linux, which worked before this existed and still has to.
+
+        Taking a platform away in exchange for no new evidence would be
+        this check making the program worse. The CI runner is Linux, and
+        it found exactly this: a boundary requirement that refused there
+        would stop every worker on the only machine that runs the suite
+        for every push.
+        """
+        monkeypatch.setattr(boundary.sys, "platform", "linux")
+        monkeypatch.delenv(boundary.STRICT, raising=False)
+
+        settings, _ = engines._confinement(project)
+
+        import json
+
+        assert json.loads(settings)["sandbox"]["enabled"] is True
 
     def test_an_unprovable_platform_still_says_what_is_missing(
         self, project, monkeypatch

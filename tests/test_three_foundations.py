@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from drydock import boundary
 from drydock import run as run_module
 from drydock.engines import (
     CAN_BE_CONFINED,
@@ -113,7 +114,18 @@ class TestTheWorkerIsConfinedByDefault:
     def test_the_supported_platforms_do_not_refuse(
         self, tmp_path, monkeypatch, platform
     ):
+        """The platform list, which is what this class is about.
+
+        The boundary proof is stubbed rather than run: pretending to be
+        macOS on a Linux runner means claiming a `sandbox-exec` that is
+        not installed, and the proof correctly refuses that. What it
+        does when it refuses, and when it should, is
+        `test_the_boundary_is_proven.py`.
+        """
         monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(
+            boundary, "proof", lambda repo: boundary.Proof(True, how="stubbed")
+        )
         settings, _ = _confinement(tmp_path)
         assert json.loads(settings)["sandbox"]["enabled"] is True
 
