@@ -621,3 +621,121 @@ class TestTheReportHasOneDeclaration:
         assert isinstance(by_name["noticed"].of({"noticed": junk}), list)
         assert isinstance(by_name["evidence"].of({"evidence": junk}), list)
         assert isinstance(by_name["summary"].of({"summary": junk}), str)
+
+
+class TestNodeEvidence:
+    """What the ledger does with a node project's claims.
+
+    Measured on the food-truck run: seven of nine claims came back "this
+    is not a test reference this program will run", on a repository
+    whose twenty-three node tests all passed. They were test references.
+    The pointer shape required an identifier, and a node test is called
+    `the truck is named on the page and in the title`.
+    """
+
+    @pytest.fixture
+    def node_project(self, tmp_path):
+        where = tmp_path / "site"
+        (where / "tests").mkdir(parents=True)
+        (where / "package.json").write_text(
+            '{"name":"site","type":"module","scripts":{"test":"node --test tests/"}}\n'
+        )
+        (where / "tests" / "page.test.js").write_text(
+            "import test from 'node:test';\n"
+            "import assert from 'node:assert/strict';\n"
+            "test('the truck is named on the page and in the title', () => {\n"
+            "  assert.equal(1, 1);\n"
+            "});\n"
+            "test('every dish on the menu is priced', () => assert.ok(true));\n"
+        )
+        return where
+
+    def _weighed(self, where, pointer, command="npm test", kind="test"):
+        return evidence._weigh_one(
+            {"requirement": "r", "kind": kind, "pointer": pointer}, where, "", command
+        )
+
+    def test_a_node_test_name_with_spaces_is_run(self, node_project):
+        entry = self._weighed(
+            node_project,
+            "tests/page.test.js::the truck is named on the page and in the title",
+        )
+        assert entry.status == evidence.PASSED, entry.detail
+
+    def test_a_name_that_matches_nothing_is_not_a_pass(self, node_project):
+        """node:test exits 0 when its pattern matches no test. Recorded
+        as a pass, that is the ledger inventing a check."""
+        entry = self._weighed(
+            node_project, "tests/page.test.js::a test nobody ever wrote"
+        )
+        assert entry.status == evidence.NOT_VERIFIED
+        assert "did not report a test called" in entry.detail
+
+    def test_a_failing_node_test_fails(self, node_project):
+        (node_project / "tests" / "bad.test.js").write_text(
+            "import test from 'node:test';\n"
+            "import assert from 'node:assert/strict';\n"
+            "test('it is wrong', () => assert.equal(1, 2));\n"
+        )
+        entry = self._weighed(node_project, "tests/bad.test.js::it is wrong")
+        assert entry.status == evidence.FAILED
+
+    def test_a_pointer_with_no_name_runs_the_file(self, node_project):
+        entry = self._weighed(node_project, "tests/page.test.js")
+        assert entry.status == evidence.PASSED
+        assert "ran tests/page.test.js" in entry.detail
+
+    def test_the_runner_is_read_from_the_project_not_the_pointer(self, node_project):
+        """`npm test` says nothing on its own; the script behind it does."""
+        assert evidence._the_runner("npm test", node_project) == "node"
+        assert evidence._the_runner("uv run pytest -q", node_project) == "pytest"
+        assert evidence._the_runner("cargo test", node_project) == ""
+
+    def test_an_unknown_runner_is_self_reported_rather_than_run(self, node_project):
+        entry = self._weighed(
+            node_project, "tests/page.test.js::x", command="cargo test"
+        )
+        assert entry.status == evidence.SELF_REPORTED
+        assert "does not recognise the runner" in entry.detail
+
+    def test_a_name_that_could_reach_a_shell_is_refused(self, node_project):
+        for nasty in (
+            "tests/page.test.js::x; rm -rf /",
+            "tests/page.test.js::$(whoami)",
+            "tests/page.test.js::`id`",
+            "tests/page.test.js::a | b",
+        ):
+            entry = self._weighed(node_project, nasty)
+            assert entry.status == evidence.NOT_VERIFIED, nasty
+            assert "not a test reference" in entry.detail
+
+    def test_a_name_is_a_pattern_and_is_escaped(self, node_project):
+        """A test called `total() rounds once` is not a regular
+        expression, and node takes one."""
+        (node_project / "tests" / "money.test.js").write_text(
+            "import test from 'node:test';\n"
+            "import assert from 'node:assert/strict';\n"
+            "test('total() rounds once', () => assert.ok(true));\n"
+        )
+        entry = self._weighed(node_project, "tests/money.test.js::total() rounds once")
+        assert entry.status == evidence.PASSED, entry.detail
+
+    def test_the_file_still_has_to_be_in_the_repository(self, node_project):
+        entry = self._weighed(node_project, "../elsewhere/secret.test.js::x")
+        assert entry.status == evidence.NOT_VERIFIED
+
+    def test_a_pytest_project_is_unchanged(self, tmp_path):
+        where = tmp_path / "py"
+        (where / "tests").mkdir(parents=True)
+        (where / "tests" / "test_a.py").write_text("def test_one():\n    assert True\n")
+        entry = evidence._weigh_one(
+            {
+                "requirement": "r",
+                "kind": "test",
+                "pointer": "tests/test_a.py::test_one",
+            },
+            where,
+            "",
+            "uv run --with pytest pytest -q",
+        )
+        assert entry.status in (evidence.PASSED, evidence.NOT_VERIFIED)

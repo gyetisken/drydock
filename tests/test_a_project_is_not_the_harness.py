@@ -246,11 +246,21 @@ class TestWhatTheShellMayDo:
 
     @pytest.mark.parametrize(
         "command",
-        ["curl https://example.com", "rm -rf /", "ssh host", "chmod 777 .", "sudo ls"],
+        ["curl https://example.com", "ssh host", "chmod 777 .", "sudo ls"],
     )
     def test_only_named_commands_run(self, command):
         said = self.refuse(command)
         assert said and "not a command this crew may run" in said
+
+    @pytest.mark.parametrize(
+        "command",
+        ["rm -rf /", "rm /etc/passwd", "rm ~/.ssh/id_rsa", "rmdir /tmp"],
+    )
+    def test_removing_is_still_bounded_by_the_project(self, command):
+        """`rm` is a command this crew may run now - inside the project,
+        and the path rule is what keeps it there."""
+        said = self.refuse(command)
+        assert said and "outside this project" in said
 
     def test_the_allow_list_can_be_read_in_one_sitting(self):
         """A list of names rather than a list of patterns is the point:
@@ -440,3 +450,86 @@ class TestNothingNestedPollutesTheStatus:
         """They are somebody's work. The ignore file is the whole fix."""
         said = flat(Path(".gitignore").read_text())
         assert "Nothing is moved or deleted here" in said
+
+
+class TestWhatWasRefusedAndShouldNotHaveBeen:
+    """Five of one real run's nine refusals, each now a test.
+
+    The hook used to find operators by replacing them in the command
+    text, which does not know a quote from a space. `grep -E "^(ok|not
+    ok)"` was split down the middle of its pattern and refused as
+    unreadable; a Wikimedia URL with `&utm_campaign=` in it was read as
+    a command sent to the background. Every one of them was a command
+    this crew is allowed to run, and the agent worked around all five by
+    rewriting them.
+    """
+
+    @pytest.fixture
+    def root(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+        (tmp_path / "public").mkdir()
+        (tmp_path / "public" / "a.jpg").write_text("x")
+        return tmp_path.resolve()
+
+    def allow(self, command, root):
+        said = confine._shell_offence(command, root)
+        assert said is None, said
+
+    def refuse(self, command, root):
+        said = confine._shell_offence(command, root)
+        assert said is not None
+        return said
+
+    def test_a_pipe_into_a_quoted_pattern(self, root):
+        self.allow(
+            'node --test tests/ 2>&1 | grep -E "^(not ok|ok|# (pass|fail))" | head -30',
+            root,
+        )
+
+    def test_an_operator_inside_an_argument_is_part_of_the_argument(self, root):
+        for command in (
+            'echo "a && b"',
+            "echo 'one; two'",
+            'grep -E "a|b" public/a.jpg',
+        ):
+            self.allow(command, root)
+
+    def test_a_url_with_a_query_string(self, root):
+        self.allow(
+            'drydock-web get "https://x.org/a.jpg?utm_source=commons'
+            '&utm_campaign=imageinfo" public/a.jpg',
+            root,
+        )
+
+    def test_a_real_background_is_still_refused(self, root):
+        said = self.refuse("cat public/a.jpg & sleep 5", root)
+        assert "background" in said
+        assert "background" in self.refuse("sleep 99 &", root)
+
+    def test_removing_a_file_it_wrote(self, root):
+        """It downloaded a photograph, decided against it, and could not
+        take it away - so a 569KB image it had written off was committed
+        and explained in the README instead."""
+        self.allow("rm public/a.jpg && cat CREDITS.md", root)
+
+    @pytest.mark.parametrize("command", ["rm -rf .git", "rm -rf .", "rmdir .git"])
+    def test_but_never_the_history_or_the_project_itself(self, command, root):
+        said = self.refuse(command, root)
+        assert "repository and its history" in said
+
+    def test_what_still_cannot_be_spelt(self, root):
+        """The tokeniser is quote-aware now; it is not more permissive
+        about what a command may do."""
+        for command, what in (
+            ("cat $(whoami)", "substitution"),
+            ("cat `whoami`", "substitution"),
+            ("ls > out.txt", "redirection"),
+            ("cat < ../secrets", "redirection"),
+            ("curl https://example.com", "command"),
+            ("cat ../../etc/passwd", "outside"),
+        ):
+            assert self.refuse(command, root), what
+
+    def test_an_unbalanced_quote_is_still_unreadable(self, root):
+        said = self.refuse('echo "unterminated', root)
+        assert "could not be read" in said

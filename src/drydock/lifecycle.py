@@ -101,7 +101,7 @@ from .orchestrate import _verification_commands, take_the_branch
 from .policy import Policy, of
 from .repo import Repo
 from .run import Run
-from .verify import verify, verify_build
+from .verify import verify
 
 # The agent's own account is worth having and is never the thing that
 # decides. These are the two places it is read: the summary shown to a
@@ -177,14 +177,24 @@ def _check(repo: Repo, where: Path, run: Run, item, policy: Policy, on_gate) -> 
     working tree the agent left behind. Nothing here asks the agent
     whether it finished.
     """
+    # `verify` decides, and it is the only thing that decides. The
+    # branch that used to be here called `verify_build` directly
+    # whenever the item said "build", which skipped every question
+    # `verify` asks - including the one it was written to ask: a project
+    # that has a suite now has its suite run, whatever the item said
+    # before the work began.
+    #
+    # Measured, on the food-truck validation run: the repository was
+    # empty, so the baseline had no tests, so the item said "build", so
+    # the twenty-three tests the agent wrote and the suite it left green
+    # were never run by this program. The acceptance for a website was
+    # that `node build.js` exited 0.
+    #
+    # The commands are read here rather than at the start, so a project
+    # that did not have a test command when the run began and has one
+    # now is verified by it.
     commands = _verification_commands(where)
-    build = commands["build"]
-    if item.verify_with == "build" and (build or commands["tests"]):
-        if commands["has_tests"] and build == commands["tests"]:
-            build = ""
-        verdict = verify_build(where, build)
-    else:
-        verdict = verify(where, item.verify_with, run.verification_baseline, commands)
+    verdict = verify(where, item.verify_with, run.verification_baseline, commands)
     if on_gate:
         on_gate(item, "verifier", verdict.passed, verdict.reason)
     if not verdict.passed:

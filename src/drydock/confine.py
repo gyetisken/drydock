@@ -41,6 +41,10 @@ PATH_KEYS = ("file_path", "path", "notebook_path", "target_file")
 # these and the engineer has to be able to run it.
 ALLOWED = frozenset(
     {
+        # Taking something away, inside the project and never its
+        # history. See DESTROYS.
+        "rm",
+        "rmdir",
         # Saying something out loud.
         "echo",
         "true",
@@ -132,11 +136,16 @@ TRICKS = (
 # every second shell command somebody writes.
 _HARMLESS_STDERR = re.compile(r"\s*\d?>\s*(?:&\s*\d|/dev/null\b)")
 
-# Chaining is allowed and each link is checked on its own. `npm run build
-# && npm test` is one honest thing somebody does, and refusing it buys
-# nothing: both halves still have to be commands this crew may run, with
-# paths that stay inside the project.
-LINKS = ("&&", "||", ";", "|")
+# Commands that take something away rather than leaving it. Allowed,
+# because an agent that downloads a photograph and decides against it
+# should be able to remove it - one did, was refused, and committed a
+# 569KB image it had already written off - and because everything in
+# here is on a branch this program can throw away whole. Never the
+# repository itself and never its history: see `_one_command`.
+DESTROYS = frozenset({"rm", "rmdir"})
+
+# The directory that makes a change revertible.
+_GIT = ".git"
 
 # A switch rather than a thing to open. Everything that is not one is
 # treated as a possible path, because the alternative is deciding what
@@ -173,12 +182,49 @@ def offending(payload: dict, root: Path) -> str | None:
     return None
 
 
-def _one_command(said: str, root: Path) -> str | None:
-    """Why this single command may not run here, if it may not."""
+# Chains and pipes, found without reading what is inside quotes.
+#
+# These used to be found by replacing the operator text in the command
+# string, which does not know a quote from a space: `grep -E "^(ok|not
+# ok)"` was split down the middle of its pattern into two halves with an
+# unbalanced quote each, and the whole command was refused as unreadable.
+# A URL with `&utm_campaign=` in it was read as a command sent to the
+# background. Measured on one real run: five of its nine refusals were
+# this, and the agent worked around every one by rewriting a command
+# that was always allowed.
+OPERATORS = frozenset({"&&", "||", ";", "|"})
+BACKGROUND = "&"
+
+
+def _in_order(said: str) -> tuple[list[list[str]], str | None]:
+    """The commands in a line, split on operators and not on quotes.
+
+    `shlex` with `punctuation_chars` tokenises the operators itself, so
+    an `&&` inside an argument stays inside the argument.
+    """
+    lexer = shlex.shlex(said, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
     try:
-        words = shlex.split(said)
+        tokens = list(lexer)
     except ValueError:
-        return "this shell command could not be read as one command"
+        return [], "this shell command could not be read as one command"
+
+    commands: list[list[str]] = [[]]
+    for token in tokens:
+        if token == BACKGROUND:
+            return [], (
+                "this shell command puts something in the background (`&`), "
+                "which this crew may not do."
+            )
+        if token in OPERATORS:
+            commands.append([])
+            continue
+        commands[-1].append(token)
+    return [words for words in commands if words], None
+
+
+def _one_command(words: list[str], root: Path) -> str | None:
+    """Why this single command may not run here, if it may not."""
     if not words:
         return None
 
@@ -205,6 +251,12 @@ def _one_command(said: str, root: Path) -> str | None:
     # argument is a path and is still resolved below, which is what keeps
     # a download inside the project.
     fetching = name == WEB
+    # The one command here that destroys something. Everything else
+    # reads, or writes inside a directory this run can revert; `rm` can
+    # take the repository's own history with it, and `git` cannot put
+    # that back. Refused for the root itself as well: `rm -rf .` is the
+    # same sentence spelt differently.
+    removing = name in DESTROYS
     for word in words[1:]:
         if _A_SWITCH.match(word) or not word:
             continue
@@ -222,6 +274,12 @@ def _one_command(said: str, root: Path) -> str | None:
             return (
                 f"{name} was pointed at {target}, which is outside this "
                 f"project. The crew only works inside {root}."
+            )
+        if removing and (target == root or _GIT in target.parts):
+            return (
+                f"`{name}` may remove files in this project, but not "
+                f"{target}. The repository and its history are what makes "
+                "a change revertible, and nothing may take those away."
             )
     return None
 
@@ -271,19 +329,11 @@ def _shell_offence(command: str, root: Path) -> str | None:
                 "crew may not run. Run plain commands."
             )
 
-    rest = said
-    for link in LINKS:
-        rest = rest.replace(link, "\x00")
-    # What is left of `&` once the chains are out is a command sent to the
-    # background, which finishes after anybody is still watching for it.
-    if "&" in rest:
-        return (
-            "this shell command puts something in the background (`&`), "
-            "which this crew may not do."
-        )
-
-    for part in rest.split("\x00"):
-        reason = _one_command(part, root)
+    commands, reason = _in_order(said)
+    if reason:
+        return reason
+    for words in commands:
+        reason = _one_command(words, root)
         if reason:
             return reason
     return None

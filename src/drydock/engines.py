@@ -864,6 +864,36 @@ class CannotConfine(RuntimeError):
     """There is no enforceable boundary here, so no work is started."""
 
 
+def _our_own_tools() -> list[str]:
+    """Where `drydock-look` and `drydock-web` keep their interpreter.
+
+    `~/.drydock/bin` is already open - it is a toolchain cache - but the
+    two-line scripts in it exec this program's own Python, which lives
+    in a virtual environment under the home directory and was therefore
+    denied. Measured: `drydock-web have` came back `Operation not
+    permitted` on the interpreter, and the worker spent a turn retrying
+    it outside the sandbox.
+
+    Two paths, and no more. The environment this program runs in, and -
+    when it is installed from a checkout, which is how it is developed -
+    the package directory the scripts import. Not the checkout: `runs/`,
+    `.env` and everything else beside the source stay closed, which is
+    the half worth closing.
+
+    What this does open to a worker is this program's own prompts, most
+    of which it is given anyway. What it does not open is the rest of
+    somebody's home directory, which is what the deny is for.
+    """
+    home = str(Path.home()) + "/"
+    package = Path(__file__).resolve().parent
+    # And the directory holding it, because that is the one Python
+    # lists to find the package at all: with `src/drydock` open and
+    # `src` closed, the import answers "No module named 'drydock'",
+    # which is the same failure wearing a different sentence.
+    ours = [Path(sys.prefix).resolve(), package, package.parent]
+    return [str(p) for p in ours if str(p).startswith(home)]
+
+
 def _sandbox(repo: Path) -> dict:
     """Claude Code's own sandbox, configured for one repository.
 
@@ -893,7 +923,11 @@ def _sandbox(repo: Path) -> dict:
         "enabled": True,
         "filesystem": {
             "denyRead": [str(home)],
-            "allowRead": [str(repo.resolve()), *(str(home / p) for p in TOOLCHAIN)],
+            "allowRead": [
+                str(repo.resolve()),
+                *(str(home / p) for p in TOOLCHAIN),
+                *_our_own_tools(),
+            ],
             "allowWrite": [str(repo.resolve())],
         },
     }

@@ -147,3 +147,80 @@ def test_without_a_directory_the_jail_still_only_closes_the_network():
     profile = Path(args[args.index("-f") + 1]).read_text()
     assert "deny network-outbound" in profile
     assert "file-read*" not in profile
+
+
+class TestThisProgramsOwnToolsCanRun:
+    """`drydock-web` and `drydock-look` are scripts in `~/.drydock/bin`
+    that exec this program's interpreter.
+
+    The bin directory was open - it is a toolchain cache - and the
+    interpreter was not, so the first thing a worker got when it tried
+    to fetch a photograph was `Operation not permitted`. It retried
+    outside the sandbox, which worked, and spent a turn on it.
+    """
+
+    def test_the_interpreter_is_in_both_profiles(self):
+        from drydock import netjail
+        from drydock.engines import _our_own_tools, _sandbox
+
+        ours = _our_own_tools()
+        assert ours, "this program runs from under the home directory here"
+
+        allowed = _sandbox(Path.cwd())["filesystem"]["allowRead"]
+        profile = netjail._confinement(Path.cwd())
+        for path in ours:
+            assert path in allowed, path
+            assert path in profile, path
+
+    def test_only_the_source_and_the_environment(self):
+        """Not the checkout. `runs/`, `.env` and everything else beside
+        the source stay closed, which is the half worth closing."""
+        import drydock
+        from drydock.engines import _our_own_tools
+
+        package = Path(drydock.__file__).resolve().parent
+        checkout = package.parent.parent
+        ours = _our_own_tools()
+        assert str(package) in ours
+        assert str(checkout) not in ours
+
+    def test_nothing_is_opened_when_nothing_was_closed(self, monkeypatch):
+        """Installed outside the home directory, there is nothing to
+        allow: the deny only covers the home directory."""
+        from drydock.engines import _our_own_tools
+
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: Path("/nowhere")))
+        assert _our_own_tools() == []
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="seatbelt is macOS only")
+    def test_it_actually_runs_under_the_profile(self, tmp_path):
+        """Measured, not asserted: the tool starts, and the home
+        directory it sits in is still closed."""
+        import subprocess
+
+        from drydock import netjail
+
+        profile = "(version 1)\n(allow default)\n" + netjail._confinement(tmp_path)
+        tool = Path.home() / ".drydock" / "bin" / "drydock-web"
+        if not tool.exists():
+            pytest.skip("this program's tools are not installed on this machine")
+
+        ran = subprocess.run(
+            ["sandbox-exec", "-p", profile, str(tool), "have"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert ran.returncode == 0, (ran.stdout + ran.stderr)[-300:]
+        assert "Operation not permitted" not in ran.stdout + ran.stderr
+
+        secret = Path.home() / ".ssh"
+        refused = subprocess.run(
+            ["sandbox-exec", "-p", profile, "/bin/ls", str(secret)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert refused.returncode != 0

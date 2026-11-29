@@ -43,6 +43,7 @@ from . import preview, probe
 from .fits import why_it_does_not_fit
 from .repo import OUR_LOOK
 from .route import is_route, slug
+from .shell import run
 from .shot import take
 
 # What may be asked for lives in `route`, which the confinement hook reads
@@ -57,6 +58,10 @@ from .shot import take
 # counted in pages below - but a guard on a command line that has got
 # away from whoever typed it.
 AT_ONCE = 6
+
+# How long a build may take before a look. Long enough for a real one,
+# short enough that a look never becomes the slow thing in an item.
+BUILD_SECONDS = 180
 
 # The two widths everything else here already uses: a phone and a laptop.
 PHONE, DESKTOP = 390, 1440
@@ -395,6 +400,40 @@ def _by_errand(via: str, token: str, paths: list[str]) -> str:
     return said.split(b"\x00", 1)[0].decode("utf-8", "replace").rstrip("\n")
 
 
+def _built_first(where: Path) -> str:
+    """Run the project's build, so what is served is what was written.
+
+    The server a look reuses is the one from the look before it, and a
+    project that builds into a directory keeps serving the old build
+    until something rebuilds it. Measured: an agent fixed two real
+    problems, looked again, and got the first look's numbers back from
+    the same port - then spent four more turns proving by `grep` that
+    its fixes were in the built output after all.
+
+    Only a build that is not the test suite. `detect` fills the empty
+    one of the pair in from the other, so the comparison is only
+    meaningful when the project actually declares a test script -
+    `has_tests` - and running the whole suite before every photograph is
+    a different kind of waste.
+    """
+    from .detect import detect
+
+    chain = detect(where)
+    build = (chain.build_command or "").strip()
+    if not build:
+        return ""
+    if chain.has_tests and build == (chain.test_command or "").strip():
+        return ""
+    code, said = run(build, where, timeout=BUILD_SECONDS, untrusted=True)
+    if code == 0:
+        return f"Rebuilt with `{build}` first, so this is the current build."
+    tail = "\n".join(said.strip().splitlines()[-6:])
+    return (
+        f"`{build}` failed before this look, so what follows is whatever "
+        f"was already being served and may be out of date.\n{tail}"
+    )
+
+
 def privileged(paths: list[str], budget: Tally, where: Path) -> str:
     """Start the project, photograph it, and say what was found.
 
@@ -403,6 +442,7 @@ def privileged(paths: list[str], budget: Tally, where: Path) -> str:
     one - in the worker when nothing is closed, in drydock when the
     worker's network is.
     """
+    rebuilt = _built_first(where)
     try:
         live = preview.running(where) or preview.start(where)
     except (LookupError, RuntimeError, TimeoutError) as exc:
@@ -411,7 +451,7 @@ def privileged(paths: list[str], budget: Tally, where: Path) -> str:
     # A page costs a look, not an invocation. Asking for four pages with
     # two left buys two pages and an honest sentence about the other two,
     # which is the whole point of counting them.
-    said: list[str] = []
+    said: list[str] = [rebuilt] if rebuilt else []
     looked_at: list[str] = []
     not_looked_at: list[str] = []
     for path in paths:

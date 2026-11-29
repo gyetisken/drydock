@@ -586,3 +586,95 @@ def test_what_the_session_cost_is_counted(run, monkeypatch):
 
     assert done.cost == 2.5
     assert [(s.station, s.dollars) for s in done.timeline] == [("engineer", 2.5)]
+
+
+class TestAProjectThatHadNoTestsWhenItStarted:
+    """The greenfield case, which is how this program is most used.
+
+    Measured on the food-truck validation run: the repository was empty,
+    so the baseline had no tests, so the item said "build", so the
+    twenty-three tests the agent wrote and left green were never run by
+    drydock. The acceptance for an entire website was that
+    `node build.js` exited 0 - and the ledger still said "the project
+    still builds and its tests still pass".
+    """
+
+    @pytest.fixture
+    def empty(self, tmp_path, monkeypatch):
+        """A repository with nothing in it, as a new project is."""
+        where = tmp_path / "greenfield"
+        where.mkdir()
+        (where / "README.md").write_text("# nothing here yet\n")
+        _git(where, "init", "-q", "-b", "main")
+        _git(where, "config", "user.email", "nobody@example.com")
+        _git(where, "config", "user.name", "Nobody")
+        _git(where, "add", "-A")
+        _git(where, "commit", "-q", "-m", "an empty project")
+        monkeypatch.setenv("DRYDOCK_HOME", str(tmp_path / "home"))
+        monkeypatch.setattr("drydock.run._used_to_be", lambda: tmp_path / "old")
+        monkeypatch.delenv(solo.BACK, raising=False)
+        return Run.start(where, "build me a thing, with tests")
+
+    def _a_project(self, where: Path, passing: bool) -> None:
+        """What an agent leaves behind: a toolchain that did not exist."""
+        (where / "package.json").write_text(
+            '{"name":"x","type":"module","scripts":'
+            '{"build":"node build.js","test":"node tests.js"}}\n'
+        )
+        (where / "build.js").write_text("console.log('built');\n")
+        (where / "sum.js").write_text(
+            "export const sum = (a, b) => a + b;\n"
+            if passing
+            else "export const sum = (a, b) => a - b;\n"
+        )
+        (where / "tests.js").write_text(PASSES)
+
+    def test_the_suite_it_wrote_is_run(self, empty, monkeypatch):
+        agent = Agent((lambda w: self._a_project(w, True), SILENT))
+        done = _once(empty, agent, monkeypatch)
+
+        result = done.results[0]
+        assert result.outcome.value == "done", result.note
+        # The number is the point: "compiles" is what this used to say.
+        assert result.tests_run == 1
+        assert "1 tests pass" in result.note
+        assert {c.name for c in result.checks} == {"build", "tests"}
+
+    def test_a_failing_suite_it_wrote_is_refused(self, empty, monkeypatch):
+        """The whole of the regression, in one assertion.
+
+        Before this, a greenfield item was verified by its build alone:
+        `node build.js` exits 0 whatever the tests say, so this was
+        accepted and committed.
+        """
+        agent = Agent((lambda w: self._a_project(w, False), SILENT))
+        done = _once(empty, agent, monkeypatch, policy=of(FAST))
+
+        result = done.results[0]
+        assert result.outcome.value == "reverted"
+        assert "verifier" in result.note
+        assert "failing" in result.note or "failed" in result.note
+
+    def test_a_project_with_no_suite_at_all_is_still_judged_by_its_build(
+        self, empty, monkeypatch
+    ):
+        """The escape this must not close. A project that genuinely has
+        no tests is not refused for not having them."""
+
+        def only_a_build(where: Path) -> None:
+            (where / "package.json").write_text(
+                '{"name":"x","type":"module","scripts":{"build":"node build.js"}}\n'
+            )
+            (where / "build.js").write_text("console.log('built');\n")
+
+        done = _once(empty, Agent((only_a_build, SILENT)), monkeypatch)
+
+        assert done.results[0].outcome.value == "done"
+        assert done.results[0].tests_run == 0
+
+    def test_the_decision_is_made_by_verify_and_nothing_else(self):
+        """One call, so the question "is there a suite now" is asked in
+        the one place that knows how to ask it."""
+        source = inspect.getsource(lifecycle._check)
+        assert source.count("verify(") == 1
+        assert "verify_build(" not in source

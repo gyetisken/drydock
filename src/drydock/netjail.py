@@ -250,6 +250,14 @@ def _confinement(inside: Path) -> str:
     """
     home = Path.home()
     allowed = [inside.resolve(), *(home / part for part in TOOLCHAIN)]
+    # This program's own interpreter, when it lives under the home
+    # directory. `~/.drydock/bin` holds two-line scripts that exec it,
+    # and a script whose interpreter cannot be read is a command that
+    # answers `Operation not permitted`. The same gap was measured in
+    # Claude Code's sandbox - see `engines._our_own_tools`.
+    from .engines import _our_own_tools
+
+    allowed += [Path(p) for p in _our_own_tools()]
     read_only = [home / part for part in READ_ONLY]
     lines = [
         ";; The worker's own code may read and write one directory. Not",

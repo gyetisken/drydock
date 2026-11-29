@@ -33,9 +33,13 @@ program can decide, and the status names are chosen so that nobody reads
 more into them than that.
 """
 
+import json
 import re
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .parse import read_test_counts
 
 # What this program did with a pointer. Deliberately four, and
 # deliberately flat: "check passed" and "self-reported" must not be able
@@ -54,19 +58,32 @@ EXISTING_TEST = "test that was already here"
 NEW_TEST = "test written by this item"
 BY_AGENT = "the engineer's own account"
 
-# A test reference this program is willing to put on a command line.
-# Narrow on purpose: no leading dash, so it cannot become a flag; no
-# space, semicolon, quote or redirection, so it cannot become a second
-# command; a real suffix, so it is a file rather than an option.
+# The file half of a test reference, which is the half that goes on a
+# command line. Narrow on purpose: no leading dash, so it cannot become
+# a flag; no space, semicolon, quote or redirection, so it cannot become
+# a second command; a real suffix, so it is a file rather than an option.
 A_TEST = re.compile(
-    r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(py|js|jsx|ts|tsx|java|go|rb|rs|cs)"
-    r"(::[A-Za-z0-9_][A-Za-z0-9_:.\[\]-]*)?$"
+    r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(py|js|jsx|ts|tsx|mjs|cjs|java|go|rb|rs|cs)$"
 )
 
+# The name half, when there is one. A test name is prose - node:test and
+# every BDD runner take a sentence - so this is about what is safe to
+# hand to a runner rather than what looks like an identifier. It is
+# passed as one argument, quoted, and never through a shell.
+#
+# The first version required the whole pointer to be identifier-shaped,
+# so `tests/page.test.js::the truck is named on the page` was rejected
+# as "not a test reference this program will run". It was a test
+# reference. Measured: seven of a run's nine claims were refused for
+# having spaces in them, on a repository whose twenty-three tests all
+# passed.
+A_NAME = re.compile(r"^[^\x00-\x1f`$;&|<>\\]{1,200}$")
+
 # Scoping a run to one test is per-runner, and getting it wrong runs the
-# whole suite and calls that evidence. Only the one this program can
-# spell is attempted; everything else says so.
+# whole suite and calls that evidence - or runs nothing and calls that
+# evidence, which is worse. These are the two this program can spell.
 PYTEST = re.compile(r"\bpytest\b")
+NODE_TEST = re.compile(r"\bnode\b[^\n]*--test\b")
 
 # Colour, as a test runner writes it. Left in, a green run of four dots
 # reaches the record as twenty characters of escape sequence and the
@@ -175,20 +192,100 @@ def _from_the_crew(verdict, report_card) -> list[Entry]:
     return out
 
 
-def _run_a_test(pointer: str, where: Path, test_command: str) -> tuple[str, str]:
+def _the_runner(test_command: str, where: Path) -> str:
+    """Which runner the project's own test command drives.
+
+    `npm test` says nothing by itself, so the script behind it is read.
+    This is the project's own `package.json`, not anything the engineer
+    handed us.
+    """
+    said = test_command or ""
+    if PYTEST.search(said):
+        return "pytest"
+    if NODE_TEST.search(said):
+        return "node"
+    if re.search(r"\bnpm\b[^\n]*\b(test|run +test)\b", said):
+        try:
+            scripts = json.loads((where / "package.json").read_text()).get("scripts")
+        except (OSError, ValueError, AttributeError):
+            return ""
+        behind = (scripts or {}).get("test", "") if isinstance(scripts, dict) else ""
+        if NODE_TEST.search(behind):
+            return "node"
+        if PYTEST.search(behind):
+            return "pytest"
+    return ""
+
+
+def _just_this_one(runner: str, test_command: str, path: str, name: str) -> str:
+    """The command that runs this test and as little else as possible.
+
+    Empty when this program cannot spell it for that runner, which is
+    reported rather than guessed at: a command that runs the whole suite
+    and is recorded against one requirement is a ledger entry that means
+    something it did not check.
+    """
+    if runner == "pytest":
+        # pytest takes `file::name` and the name may contain anything;
+        # it is one argument, quoted.
+        return f"{test_command} {shlex.quote(path + ('::' + name if name else ''))}"
+    if runner == "node":
+        # node:test takes files as arguments and names as a pattern.
+        # Escaped, because that argument is a regular expression and a
+        # test called "total() rounds once" is not one.
+        said = f"node --test {shlex.quote(path)}"
+        if name:
+            said += f" --test-name-pattern {shlex.quote(re.escape(name))}"
+        return said
+    return ""
+
+
+# What a TAP runner prints for the test it ran. node:test answers a
+# pattern that matches nothing by reporting the *file* as one passing
+# test - `ok 1 - /path/to/tests/page.test.js`, `# tests 1`, `# pass 1`,
+# exit 0 - so counting cannot tell "the named test passed" from "there
+# is no such test". The name can.
+RAN_IT = "^(?:not )?ok [0-9]+ - {name}"
+
+
+def _run_a_test(
+    command: str, where: Path, name: str = "", runner: str = ""
+) -> tuple[str, str]:
     """Run one named test, and say what happened.
 
-    Through the same channel the verifier uses, with the project's own
-    command. The pointer has already been validated as a path inside the
-    repository; it is passed as an argument, never through a shell.
+    Through the same channel the verifier uses. Every part of the
+    command was either written by this program or quoted as a single
+    argument; nothing reaches a shell.
+
+    A runner that found nothing to run is not a passing test. node:test
+    answers a pattern that matches nothing by reporting the file itself
+    as one passing test, and pytest exits 5 having collected none - both
+    of which would otherwise be recorded as `check passed` for a test
+    that does not exist. That is the one way this module could lie, so
+    it is the one thing it looks for: when a name was asked for, the
+    runner has to have printed that name.
     """
     from .shell import run as run_command
 
-    code, said = run_command(
-        f"{test_command} {pointer}", where, timeout=300, untrusted=True
-    )
-    tail = "\n".join(_plain(said).strip().splitlines()[-12:])
-    return (PASSED if code == 0 else FAILED), tail
+    code, said = run_command(command, where, timeout=300, untrusted=True)
+    plain = _plain(said)
+    tail = "\n".join(plain.strip().splitlines()[-12:])
+    ran, failed, _ = read_test_counts(plain)
+    # Only the runner that needs it. pytest says "no tests ran" by
+    # exiting 5 having collected none, which the next check catches;
+    # node:test says it by passing, and only the name can catch that.
+    looked_for = RAN_IT.format(name=re.escape(name))
+    if runner == "node" and name and not re.search(looked_for, plain, re.MULTILINE):
+        return NOT_VERIFIED, (
+            f"the runner did not report a test called `{name}`, so there is "
+            "nothing here that this requirement was checked by.\n" + tail
+        )
+    if code != 0 and ran == 0 and failed == 0:
+        return NOT_VERIFIED, (
+            "the runner could not run this on its own, and reported no "
+            "result for it.\n" + tail
+        )
+    return (PASSED if code == 0 and not failed else FAILED), tail
 
 
 def _weigh_one(raw: dict, where: Path, diff: str, test_command: str) -> Entry:
@@ -227,28 +324,35 @@ def _weigh_one(raw: dict, where: Path, diff: str, test_command: str) -> Entry:
         entry.detail = f"`{kind or 'no kind'}` evidence is not run yet"
         return entry
 
-    if not A_TEST.match(pointer):
+    where_it_is, _, name = pointer.partition("::")
+    if not A_TEST.match(where_it_is) or (name and not A_NAME.match(name)):
         entry.status = NOT_VERIFIED
         entry.detail = "this is not a test reference this program will run"
         return entry
 
-    path = (where / pointer.split("::", 1)[0]).resolve()
+    path = (where / where_it_is).resolve()
     if not path.is_relative_to(where.resolve()) or not path.exists():
         entry.status = NOT_VERIFIED
         entry.detail = "no such test file in this repository"
         return entry
 
     entry.provenance = _provenance(pointer, diff)
-    if not PYTEST.search(test_command or ""):
+    runner = _the_runner(test_command, where)
+    command = _just_this_one(runner, test_command, where_it_is, name)
+    if not command:
+        # Said rather than run. A suite run in the name of one
+        # requirement is a `check passed` that means something else.
         entry.status = SELF_REPORTED
         entry.detail = (
             "the engineer names this test and this program cannot scope "
-            f"`{test_command or 'the test command'}` to one test, so it "
-            "was not run on its own"
+            f"`{test_command or 'the test command'}` to one test - it does "
+            "not recognise the runner - so it was not run on its own"
         )
         return entry
 
-    entry.status, entry.detail = _run_a_test(pointer, where, test_command)
+    entry.status, entry.detail = _run_a_test(command, where, name, runner)
+    if entry.status == PASSED and not name:
+        entry.detail = f"ran {where_it_is}, which holds this test.\n{entry.detail}"
     return entry
 
 

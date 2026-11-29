@@ -406,3 +406,68 @@ class TestTheToolIsNotAShell:
     def test_the_only_address_it_builds_is_the_previews(self):
         source = Path("src/drydock/look.py").read_text()
         assert 'url = live.url.rstrip("/") + path' in source
+
+
+class TestItLooksAtTheCurrentBuild:
+    """A look reuses the server from the look before it.
+
+    A project that builds into a directory keeps serving the old build
+    until something rebuilds it, so the second look measured the first
+    look's page. Measured on the food-truck run: identical numbers from
+    the same port after two real fixes, and four turns spent proving by
+    `grep` that the fixes were in `dist/` after all.
+    """
+
+    def _a_project(self, where: Path, scripts: dict) -> Path:
+        import json as _json
+
+        where.mkdir(parents=True, exist_ok=True)
+        (where / "package.json").write_text(
+            _json.dumps({"name": "x", "type": "module", "scripts": scripts}) + "\n"
+        )
+        return where
+
+    def test_the_build_runs_before_the_page_is_served(self, tmp_path):
+        where = self._a_project(
+            tmp_path / "site",
+            {"build": "node -e \"require('fs').writeFileSync('built.txt','yes')\""},
+        )
+        said = look._built_first(where)
+
+        assert (where / "built.txt").read_text() == "yes"
+        assert "Rebuilt with" in said
+
+    def test_a_build_that_fails_says_so_rather_than_stopping_the_look(self, tmp_path):
+        where = self._a_project(
+            tmp_path / "site", {"build": 'node -e "process.exit(3)"'}
+        )
+        said = look._built_first(where)
+
+        assert "failed before this look" in said
+        assert "may be out of date" in said
+
+    def test_a_project_with_no_build_is_not_given_one(self, tmp_path):
+        where = self._a_project(tmp_path / "site", {"start": "node serve.js"})
+        assert look._built_first(where) == ""
+
+    def test_the_test_suite_is_not_run_as_a_build(self, tmp_path):
+        """`detect` falls back to the test command when there is no build
+        script. Running the whole suite before every photograph is a
+        different kind of waste."""
+        where = self._a_project(
+            tmp_path / "site",
+            {"test": "node -e \"require('fs').writeFileSync('ran.txt','yes')\""},
+        )
+
+        assert look._built_first(where) == ""
+        assert not (where / "ran.txt").exists()
+
+    def test_the_rebuild_is_said_in_the_output(self):
+        """So a worker reading the look knows which build it is looking
+        at, rather than having to guess as one did."""
+        import inspect
+
+        source = inspect.getsource(look.privileged)
+        assert "rebuilt = _built_first(where)" in source
+        assert source.index("_built_first") < source.index("preview.running(")
+        assert "said: list[str] = [rebuilt] if rebuilt else []" in source
