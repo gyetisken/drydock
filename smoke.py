@@ -233,7 +233,7 @@ def main() -> int:
         raise SystemExit(f"the newest run is not this one: {run['repo']}")
 
     step(3, "git, not drydock, on where the work is")
-    heads = shell("git branch --format=%(refname:short)", where)
+    heads = shell("git branch --format='%(refname:short)'", where)
     if branch not in heads.split():
         raise SystemExit(f"{branch} is not here. Branches: {heads.split()}")
     commits = shell(f"git log --oneline main..{branch}", where).strip()
@@ -260,7 +260,7 @@ def main() -> int:
     if throwing:
         step(6, "drydock discard --yes")
         print(shell(f"uv run drydock discard --run {run['id']} --yes", Path.cwd()))
-        if branch in shell("git branch --format=%(refname:short)", where).split():
+        if branch in shell("git branch --format='%(refname:short)'", where).split():
             raise SystemExit("the branch is still here")
         if "round(price" not in (where / "till.py").read_text():
             raise SystemExit("discarding changed the working tree")

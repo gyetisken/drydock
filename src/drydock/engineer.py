@@ -573,3 +573,129 @@ def work(
         on_event=on_event,
     )
     return agent.run(prompt, final_tool=_report_tool()), agent.usage
+
+
+# --------------------------------------------------------------------------
+# One agent, the whole task
+# --------------------------------------------------------------------------
+#
+# The same worker, told something different. `SYSTEM` above is written
+# around an item somebody else planned: what is in scope, what to do when
+# the item contradicts itself, who to ask, and - the last line - that an
+# item which is not reported is thrown away. None of that is true any
+# more; the last line was the sentence that cost a finished website. See
+# `lifecycle.py`.
+#
+# What survives is the craft, which was measured and is unchanged: read
+# before you write, prefer narrow edits, test what could plausibly be
+# wrong, do not touch the verification, run things to find out rather than
+# to prove. It is sliced out of `SYSTEM` rather than copied, so there is
+# one text and the two prompts cannot drift.
+CRAFT = SYSTEM[
+    SYSTEM.index("How to work:") : SYSTEM.index("Ask rather than guess, once.")
+].rstrip()
+
+ALONE = (
+    """You are doing a whole job in a repository that currently works.
+
+The task you are given is the entire scope - all of it, and nothing beside
+it. Nobody has planned it for you and nobody is going to: you read the
+repository, decide what the change is, and make it. There is no plan to
+satisfy, no item boundary to stay inside, and no second worker coming
+after you.
+
+What is yours to decide is everything the task does not fix. Layout,
+typography, structure, names, the shape of the code, what to test and how
+- all of it, taken with the repository in front of you, which is a better
+place to decide from than a plan written by somebody who had not read it.
+Where the task names something exactly, that is a constraint somebody
+chose and it holds. Where it is quiet, you are not waiting for permission.
+"It did not say" is not a reason for the obvious version.
+
+"""
+    + CRAFT
+    + """
+
+Decide rather than ask. There is nobody to answer a question: no planner,
+no second station, nothing waiting on the other end. If the task turns on
+something it does not settle, take the most reasonable reading, do the
+work, and put the decision in `noticed` so whoever reads the result can
+see what you chose. A session that stops to ask is a session that did
+nothing.
+
+Finishing means writing the report, and writing it when the work is done
+rather than as the last thing you do before your turns run out. What you
+changed is read from the repository either way - the files, the diff, the
+build and the suite - so the report cannot cost you the work. It is where
+your account of it goes: what you built, what you decided, what you
+noticed and left alone, and the evidence for each requirement."""
+)
+
+
+def one_session(
+    where: Path,
+    run,
+    item,
+    policy,
+    engine: str = "claude",
+    model: str = "opus",
+    on_event=None,
+    resume: str = "",
+    feedback: str = "",
+):
+    """Start - or carry on - the one session that owns this task.
+
+    Everything that bounds a worker comes from the same place it always
+    did: `ClaudeCodeEngine`, the policy, and `engines._worker`. What is
+    different is the prompt, the turn budget, and that a correction
+    resumes rather than restarts.
+
+    The API engine is not offered here. It has no shell by design, so an
+    agent that plans its own work has nothing to run the project with -
+    and claiming the capability where it cannot exist is the silent
+    difference this program keeps being bitten by.
+    """
+    from .policy import of
+
+    policy = policy or of(None)
+    if engine != "claude":
+        raise ValueError(
+            "the autonomous path runs on the Claude Code engine. The API "
+            "engine has no shell, so it cannot build or run anything."
+        )
+
+    from .detect import detect
+
+    build_command = detect(where).build_command
+    looks = policy.self_looks
+    fetches = policy.fetches
+    look_key = f"{run.id}-alone"
+    fetch_key = f"{run.id}-alone"
+    # No Designer ran, so there is no direction. An agent that may look
+    # at what it built directs itself, which is the existing answer to
+    # the same question and the same text.
+    direction = DIRECT_YOURSELF if looks else ""
+    briefed = LOOKING.format(look=OUR_LOOK, looks=looks) if looks else ""
+    if fetches:
+        briefed += OUTSIDE.format(web=OUR_WEB, fetches=fetches)
+    if netjail.wanted():
+        briefed += JAILED
+
+    return ClaudeCodeEngine(
+        model=model,
+        max_turns=policy.turns_alone,
+        minutes=policy.minutes_alone,
+        ceiling=run.left if run.budget else 0.0,
+    ).autonomous(
+        where,
+        ALONE + briefing(run.skills_loaded or [], "engineer") + briefed + direction,
+        run.as_briefed,
+        build_command,
+        on_event,
+        look_key=look_key,
+        looks=looks,
+        fetch_key=fetch_key,
+        fetches=fetches,
+        resume=resume,
+        feedback=feedback,
+    )

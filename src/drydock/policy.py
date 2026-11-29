@@ -58,9 +58,34 @@ class Policy:
     fewest_items: int = 1
     most_items: int = 7
 
-    # What one engineer gets for one item.
+    # What one engineer gets for one item. The legacy path's numbers:
+    # one item out of a plan somebody else wrote.
     turns: int = 60
     minutes: float = 12.0
+
+    # What one agent gets for the whole task, which is a different job
+    # from one item and needs a different bound. It reads the repository
+    # itself, decides what the change is, makes it, and checks its own
+    # work as it goes - the reading and deciding that four stations used
+    # to do before the first file was written.
+    #
+    # Generous on purpose, and safe to be: the report is no longer the
+    # act that can run out of turns, so a session that reaches its cap
+    # is verified on what it actually left behind rather than thrown
+    # away. The clock and the budget are the other two bounds and both
+    # still apply.
+    turns_alone: int = 160
+    minutes_alone: float = 30.0
+
+    # How many times a verified failure may be sent back to the same
+    # session with specific feedback. Bounded, and not zero: the first
+    # correction is where a red suite or a removed test is usually
+    # fixed, and it costs one resumed session rather than a new one that
+    # has to read the repository again.
+    #
+    # It is the only loop left on the new path. Nothing splits, nothing
+    # re-plans, and nothing starts a second agent.
+    corrections: int = 1
     # A retry has more to do than the attempt before it.
     retry_minutes: float = 18.0
 
@@ -132,6 +157,9 @@ PROFILES = {
         read_the_diff=False,
         look_at_it=AT_THE_END,
         self_looks=2,
+        turns_alone=120,
+        minutes_alone=20.0,
+        corrections=1,
     ),
     # What this program did before there were profiles. Kept identical on
     # purpose: a default that changes under somebody is not a default.
@@ -148,6 +176,9 @@ PROFILES = {
         attempts=3,
         read_the_diff=True,
         look_at_it=EVERY_ITEM,
+        turns_alone=240,
+        minutes_alone=45.0,
+        corrections=2,
     ),
 }
 

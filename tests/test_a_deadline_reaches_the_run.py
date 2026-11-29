@@ -22,7 +22,7 @@ import time
 
 import pytest
 
-from drydock import cli, web
+from drydock import cli, solo, web
 from drydock import session as session_module
 from drydock import workspace as workspace_module
 from drydock.session import Session
@@ -137,22 +137,39 @@ class TestTheCommandLineCarriesIt:
         assert "clock.cancel()" in source
 
     def test_no_flag_means_no_timer_and_no_stopping(self, monkeypatch, tmp_path):
-        passed = {}
+        """And the deadline reaches whichever worker is used.
 
-        def fake_execute(run, **k):
-            passed.update(k)
-            return run
+        There are two now: one agent owning the task, and the legacy
+        item loop behind `DRYDOCK_PLANNED=1`. A `should_stop` that only
+        reached one of them would be a deadline that worked on Tuesdays.
+        """
+        for env, attr in (({}, "lifecycle"), ({solo.BACK: "1"}, "execute")):
+            passed = {}
 
-        monkeypatch.setattr(cli, "execute", fake_execute)
+            def caught(run, _seen=passed, **k):
+                # Bound as a default: the closure is redefined each time
+                # round and a late-bound `passed` would be the last
+                # one's.
+                _seen.update(k)
+                return run
 
-        class Args:
-            run = None
-            items = None
-            minutes = 0.0
+            for name, value in env.items():
+                monkeypatch.setenv(name, value)
+            if attr == "lifecycle":
+                monkeypatch.delenv(solo.BACK, raising=False)
+                monkeypatch.setattr(cli.lifecycle, "once", caught)
+            else:
+                monkeypatch.setattr(cli, "execute", caught)
 
-        _a_run(tmp_path, monkeypatch)
-        cli._cmd_run(Args())
-        assert passed["should_stop"]() is False
+            class Args:
+                run = None
+                items = None
+                minutes = 0.0
+                model = ""
+
+            _a_run(tmp_path, monkeypatch)
+            cli._cmd_run(Args())
+            assert passed["should_stop"]() is False, attr
 
 
 class TestCancellation:

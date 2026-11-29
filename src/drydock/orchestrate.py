@@ -1147,37 +1147,19 @@ def _work_a_wave(
             repo.drop_worktree(where)
 
 
-def execute(
-    run: Run,
-    stop_after: int | None = None,
-    per_item: float = 2.5,
-    engine: str = "claude",
-    model: str = "opus",
-    skills=None,
-    on_event=None,
-    on_item=None,
-    should_stop=None,
-    on_gate=None,
-    policy: Policy | None = None,
-) -> Run:
-    # No policy named means the one this program has always used. A
-    # default that changes under somebody is not a default.
-    policy = policy or of(None)
-    repo_path = Path(run.repo)
-    repo = Repo(repo_path)
+def take_the_branch(repo, repo_path: Path, run) -> str:
+    """Put this run on its own branch, or refuse to start.
 
-    # Measured here, once, and written into the record. Whether the
-    # boundary around a worker holds is a fact about this machine at the
-    # time the work ran, and a run read back next week must say what was
-    # true then rather than what is true now. The refusal, when there is
-    # one, happens where a worker is started - see `boundary.require`.
-    run.boundary = boundary.proof(repo_path).say()
-    if on_event:
-        on_event("boundary", run.boundary)
+    The isolation every run has: one branch, `drydock/<id>`, created
+    from a clean tree, with the commit it was created at written onto
+    the record so a resumed run can be told the branch has not moved
+    under it. Nothing in this program has ever committed to anybody's
+    default branch and this is why.
 
-    if run.integration_error:
-        raise GitError(run.integration_error)
-
+    Lifted out of `execute` so that the autonomous path uses the same
+    one rather than its own copy. Two implementations of "isolate this
+    run" is one implementation and one liability.
+    """
     expected = run.expected_tip
     if expected:
         # Resuming: the branch has to be exactly where it was left, not
@@ -1215,6 +1197,44 @@ def execute(
         # has something real to compare the branch against.
         run.anchor = repo.require_checkout(run.branch)
         run.save()
+    return repo.require_checkout(run.branch)
+
+
+def execute(
+    run: Run,
+    stop_after: int | None = None,
+    per_item: float = 2.5,
+    engine: str = "claude",
+    model: str = "opus",
+    skills=None,
+    on_event=None,
+    on_item=None,
+    should_stop=None,
+    on_gate=None,
+    policy: Policy | None = None,
+) -> Run:
+    # No policy named means the one this program has always used. A
+    # default that changes under somebody is not a default.
+    policy = policy or of(None)
+    repo_path = Path(run.repo)
+    repo = Repo(repo_path)
+
+    # Measured here, once, and written into the record. Whether the
+    # boundary around a worker holds is a fact about this machine at the
+    # time the work ran, and a run read back next week must say what was
+    # true then rather than what is true now. The refusal, when there is
+    # one, happens where a worker is started - see `boundary.require`.
+    run.boundary = boundary.proof(repo_path).say()
+    if on_event:
+        on_event("boundary", run.boundary)
+
+    if run.integration_error:
+        raise GitError(run.integration_error)
+
+    # The branch, the clean tree and the anchor. `_work_a_wave` asks for
+    # the checkout again where it needs it; what matters here is that
+    # nothing starts until this has succeeded.
+    take_the_branch(repo, repo_path, run)
     run.skills_loaded = skills
     landed = {r.item.id for r in run.results if r.outcome.value == "done"}
 

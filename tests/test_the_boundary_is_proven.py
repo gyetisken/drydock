@@ -288,14 +288,21 @@ def test_the_record_carries_what_was_measured(project):
 
 
 def test_it_is_measured_where_the_run_starts_working():
-    """`execute` writes it onto the record before any item is worked."""
+    """Both paths write it onto the record before any work is done.
+
+    One agent or the legacy item loop: a run that cannot say what its
+    boundary was is a run reporting a confinement nobody measured.
+    """
     import inspect
 
-    from drydock import orchestrate
+    from drydock import lifecycle, orchestrate
 
-    source = inspect.getsource(orchestrate.execute)
-    assert "run.boundary = boundary.proof(repo_path).say()" in source
-    assert source.index("run.boundary") < source.index("repo.sweep()")
+    for source, before in (
+        (inspect.getsource(orchestrate.execute), "take_the_branch("),
+        (inspect.getsource(lifecycle.once), "take_the_branch("),
+    ):
+        assert "boundary.proof(" in source
+        assert source.index("boundary.proof(") < source.index(before)
 
 
 def test_nothing_here_depends_on_the_environment_it_was_written_in():

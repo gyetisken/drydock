@@ -86,27 +86,31 @@ class TestWhichPathARunTakes:
     - which profiles take it, and the two ways back.
     """
 
-    def test_a_fast_run_hands_the_task_to_one_agent(self, monkeypatch):
+    def test_a_run_hands_the_task_to_one_agent(self, monkeypatch):
         monkeypatch.delenv(solo.FLAG, raising=False)
         monkeypatch.delenv(solo.BACK, raising=False)
-        assert solo.wanted("fast") is True
-        # And with nothing said, because fast is what this is for.
         assert solo.wanted() is True
 
     @pytest.mark.parametrize("profile", ["balanced", "deep"])
-    def test_the_careful_profiles_still_plan(self, monkeypatch, profile):
-        """Not a cost decision. A plan is a second reading by somebody
-        whose job is to read, which is what those profiles are for."""
+    def test_the_careful_profiles_take_the_same_path(self, monkeypatch, profile):
+        """They used to plan. Now they run the same way and spend more
+        on it: more turns, more correction, the diff read, a look at the
+        page. "Profiles should change policies, not the underlying
+        architecture."
+        """
+        from drydock.policy import of
+
         monkeypatch.delenv(solo.FLAG, raising=False)
         monkeypatch.delenv(solo.BACK, raising=False)
-        assert solo.wanted(profile) is False
-        assert profile in solo.why_it_planned(profile)
+        assert solo.wanted() is True
+        assert of(profile).turns_alone >= of("fast").turns_alone
+        assert of(profile).read_the_diff or profile == "fast"
 
     def test_the_documented_way_back(self, monkeypatch):
-        """`DRYDOCK_PLANNED=1`, on every profile."""
+        """`DRYDOCK_PLANNED=1`: the survey, the planner and the item loop."""
         monkeypatch.setenv(solo.BACK, "1")
-        assert solo.wanted("fast") is False
-        assert solo.BACK in solo.why_it_planned("fast")
+        assert solo.wanted() is False
+        assert solo.BACK in solo.why_it_planned()
 
     def test_the_old_flag_set_to_zero_is_honoured_too(self, monkeypatch):
         """Somebody who turned the experiment off expects it off.
@@ -116,23 +120,23 @@ class TestWhichPathARunTakes:
         people who said they did not want it.
         """
         monkeypatch.setenv(solo.FLAG, "0")
-        assert solo.wanted("fast") is False
+        assert solo.wanted() is False
 
     def test_the_old_flag_set_to_one_still_means_yes(self, monkeypatch):
         """It no longer turns anything on, and it must not turn
         anything off either."""
         monkeypatch.setenv(solo.FLAG, "1")
-        assert solo.wanted("fast") is True
+        assert solo.wanted() is True
 
-    def test_the_old_flag_never_reached_past_fast(self, monkeypatch):
-        """It did not before and it does not now: a deep run plans."""
+    def test_the_old_flag_is_a_no_op_now(self, monkeypatch):
+        """It used to decide the path. The path is the path now."""
         monkeypatch.setenv(solo.FLAG, "1")
-        assert solo.wanted("deep") is False
+        assert solo.wanted() is True
 
     def test_nothing_was_planned_means_nothing_to_say(self, monkeypatch):
         monkeypatch.delenv(solo.FLAG, raising=False)
         monkeypatch.delenv(solo.BACK, raising=False)
-        assert solo.why_it_planned("fast") == ""
+        assert solo.why_it_planned() == ""
 
     def test_the_existing_path_is_still_there(self):
         """The way back has to go somewhere. If this import went,
@@ -277,9 +281,9 @@ class TestRiskEscalationStillDecidesFirst:
         source = _code(solo)
         for deciding in ("Policy", "at_least", "floor_for", "PROFILES"):
             assert deciding not in source, f"solo touches {deciding}"
-        # Only ever compared, never built: a string against a string.
-        # `_code` normalises quotes, hence the spelling here.
-        assert "ALONE = 'fast'" in source
+        # It does not read the profile at all any more: there is one
+        # architecture, and what the profile changes lives in `Policy`.
+        assert "profile" not in source
 
 
 class TestTheCommandLineAndTheOfficeAgree:
@@ -290,16 +294,20 @@ class TestTheCommandLineAndTheOfficeAgree:
         assert "solo.one_item(" in inspect.getsource(session.Session._one_agent)
 
     def test_both_ask_the_same_question(self):
-        """And both pass the profile, which is what answers it."""
+        """One question, no argument.
+
+        It used to take the profile, because one agent was what `fast`
+        meant. There is one execution architecture now - `fast` and
+        `deep` run the same way and differ in what they may spend - so
+        the profile is not part of the question any more. What a raised
+        run gets is more correction and a reviewer, which is policy; see
+        test_one_agent_owns_the_task.py.
+        """
         for source in (
             inspect.getsource(cli._read_and_plan_in_one),
             inspect.getsource(session.Session._work),
         ):
-            assert "solo.wanted(" in source
-            assert "solo.wanted()" not in source, (
-                "the profile has to be passed: a run raised to deep by its "
-                "own risk floor must not take the single-agent path"
-            )
+            assert "solo.wanted()" in source
 
     def test_both_write_an_inventory_from_the_detector(self):
         """Not from a model. The counts are a file count and the

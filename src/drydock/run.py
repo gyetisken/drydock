@@ -169,6 +169,12 @@ class Run(BaseModel):
     # is one.
     anchor: str = ""
 
+    # The Claude Code session the work was done in. Kept so a correction
+    # can carry on in it rather than starting an agent that has to read
+    # the repository again, and so that a person can open the same
+    # session afterwards with `claude --resume`.
+    session: str = ""
+
     # What was measured about the boundary around a worker when this run
     # worked, in its own words. Kept on the record rather than asked
     # again at reading time: "the boundary holds here now" is not an

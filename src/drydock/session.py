@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import ClassVar
 
-from . import preview, probe, publish
+from . import lifecycle, preview, probe, publish
 from .analyst import baseline, survey
 from .answer import ask
 from .architect import as_briefing, design
@@ -431,12 +431,11 @@ class Session:
             # should be taken out once there is a second.
             from . import solo
 
-            # The profile decides. One agent is what `fast` means now;
-            # `balanced` and `deep` plan, and `DRYDOCK_PLANNED=1` plans
-            # on any of them. Passing the profile is the whole fix: this
-            # used to read an environment variable and nothing else, so
-            # turning the experiment on turned it on for a deep run too.
-            if solo.wanted(self.policy.profile):
+            # One agent, on every profile. The profile decides what it
+            # may spend and how much correction and review it gets - not
+            # which architecture it runs on. `DRYDOCK_PLANNED=1` is the
+            # one thing that still changes the answer.
+            if solo.wanted():
                 self._one_agent(chain, auto_run)
                 return
 
@@ -1642,7 +1641,11 @@ class Session:
                     note=note[:140] or "answered the question",
                 )
 
-        execute(
+        # One agent and the gates, or the legacy item loop. The same
+        # question the command line asks, from the same function, so the
+        # two cannot end up on different architectures for the same run.
+        worker = lifecycle.once if lifecycle.takes_it(self.run) else execute
+        worker(
             self.run,
             on_gate=on_gate,
             engine=self.engine,

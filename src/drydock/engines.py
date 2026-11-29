@@ -183,6 +183,63 @@ class EngineResult:
     turns: int = 0
 
 
+@dataclass
+class Ran:
+    """What a worker process did. Not what it achieved.
+
+    Kept apart from the report on purpose. A process that exited 1 with
+    every turn used is a fact; "the item was too large" is a conclusion,
+    and the two were one field for long enough to throw away a finished
+    website. See `lifecycle.py` for that run.
+    """
+
+    dollars: float = 0.0
+    turns: int = 0
+    # "" | "clock" | "silence" - which of this program's two clocks
+    # reached it, if either did.
+    overran: str = ""
+    # The Claude Code session, so the next attempt can carry on in it
+    # instead of starting a worker that has to read the repository again.
+    session: str = ""
+    code: int | None = None
+    stderr: str = ""
+    killed: bool = False
+    ours: str = ""
+
+    def died_unasked(self) -> bool:
+        """Taken away rather than finished, and nobody here asked."""
+        return self.overran == "silence" or (self.killed and not self.overran)
+
+
+@dataclass
+class Done:
+    """One autonomous session: what it did, and what it said about it.
+
+    `said_done` is three-valued, and that is the whole point of this
+    shape. `True` and `False` are the worker's own answer. `None` means
+    it did not leave one - a turn cap, a clock, a crash - and `None` is
+    not `False`: what was actually done is then read from the
+    repository, which is the only place it was ever really written down.
+    """
+
+    session: str = ""
+    said_done: bool | None = None
+    summary: str = ""
+    noticed: list[str] = field(default_factory=list)
+    evidence: list[dict] = field(default_factory=list)
+    question: str = ""
+    turns: int = 0
+    # It used every turn it was given. Worth knowing and not a verdict:
+    # a capped session may have finished the work on its last turn.
+    capped: bool = False
+    overran: str = ""
+    died: bool = False
+    walled: str = ""
+    dollars: float = 0.0
+    # What the process did, in a sentence, for the record and the feed.
+    why: str = ""
+
+
 # What may be run when the project does not have a build command yet. A
 # greenfield item has to be able to create one, and a repository with no
 # toolchain cannot name the tool it is about to install. This is the list of
@@ -977,67 +1034,42 @@ class ClaudeCodeEngine:
         # waiting for an answer that is not coming.
         self.seconds = minutes * 60
 
-    def work(
+    def _worker(
         self,
         repo: Path,
         system: str,
-        prompt: str,
+        instruction: str,
         build_command: str,
         on_event=None,
         look_key: str = "",
         looks: int = 0,
         fetch_key: str = "",
         fetches: int = 0,
-    ) -> EngineResult:
+        resume: str = "",
+    ) -> "Ran":
+        """Start one confined worker, feed it, and drain it.
+
+        Every flag that bounds a worker is here and nowhere else: the
+        tool pool, the two permission lists, the settings isolation, the
+        kernel sandbox, the netjail wrap, the turn cap and the clock.
+        Two callers use it - the legacy engineer and the autonomous
+        session - and that is the point. A second copy of this list is a
+        second place for a boundary to go missing, which is exactly how
+        `--allowedTools` came to be believed for a year.
+
+        It returns what the process did and nothing about whether the
+        work was any good. That question belongs to the verifier.
+        """
         binary = _claude_binary()
-        report_file = repo / ".drydock-report.json"
-        report_file.unlink(missing_ok=True)
-
-        # The turn budget is stated, because a worker that does not know it
-        # has one spends the end of it proving work that something else is
-        # about to verify anyway, and is cut off before it can report.
-        instruction = (
-            f"{prompt}\n\n"
-            f"You have {self.max_turns} turns. Use roughly the first two "
-            "thirds for the item itself and leave the rest; the suite is run "
-            "for you afterwards, so turns spent demonstrating that your change "
-            "works are turns taken from making it work.\n\n"
-            "The last thing you do is write .drydock-report.json in the "
-            "repository root, containing exactly this JSON and nothing else:\n"
-            f"{_the_shape()}\n"
-            # The ledger. Optional, and worth filling in: a green suite
-            # says the suite is green, not that what was asked for was
-            # done, and `evidence` is the only place the difference gets
-            # written down. Statuses are not yours to write - you say
-            # what the evidence is, and this program says what it is
-            # worth after trying it.
-            "`evidence` is a list, one entry per requirement in the item, "
-            'each {"requirement": "<quote the item>", "kind": "...", '
-            '"pointer": "..."}. Use kind "test" with a pointer like '
-            "`tests/test_x.py::test_y` for anything a test shows - name an "
-            "existing test when one already shows it rather than writing a "
-            'second. Use kind "limitation" with the pointer saying, in a '
-            "sentence, what you could not show and how you read the "
-            "requirement instead. Do not write a status: whether a test "
-            "passed is decided by running it, not by saying so. A "
-            "requirement you cannot express as either is still worth an "
-            "entry - an unexpressed requirement is the one that gets "
-            "quietly skipped.\n"
-            "Set done to false if the item could not be done as written. Put "
-            "anything outside the item's scope into noticed rather than fixing "
-            "it. An item that was finished and not reported is thrown away.\n\n"
-            "If the item cannot be done because it contradicts itself or the "
-            "direction, or because it turns on something nobody has decided, "
-            "do not guess and do not do half of it. Put the one thing you "
-            "need settled into `question`, as a question with the options you "
-            "can see, and change nothing. Whoever wrote the item will answer "
-            "and you will be asked again. Use this once and only for a "
-            "decision that is not yours to make - not for anything you could "
-            "find out by reading the repository."
-        )
-
         command = [
             binary,
+            # Carrying on in the same session rather than starting a new
+            # one. This is what makes a correction a correction: the
+            # worker still has the task, the repository it read and the
+            # change it made in front of it. Measured: a fresh worker
+            # given the same feedback spent its first four turns reading
+            # files the previous one had written.
+            *(["--resume", resume] if resume else []),
             "-p",
             "--output-format",
             "stream-json",
@@ -1167,7 +1199,7 @@ class ClaudeCodeEngine:
         process.stdin.write(instruction)
         process.stdin.close()
 
-        dollars, turns, overran = self._read(process, on_event)
+        dollars, turns, overran, session = self._read(process, on_event)
         if overran and on_event:
             on_event("engine", _why_it_stopped(overran, self.seconds))
         _forget(process)
@@ -1176,33 +1208,119 @@ class ClaudeCodeEngine:
         for token in tokens:
             netjail.forget(token)
 
+        return Ran(
+            dollars=dollars,
+            turns=turns,
+            overran=overran,
+            session=session,
+            code=process.returncode,
+            stderr=(process.stderr.read() or "").strip()[-1200:],
+            killed=_was_killed(process.returncode),
+            ours=_SIGNALLED.pop(process.pid, ""),
+        )
+
+    def work(
+        self,
+        repo: Path,
+        system: str,
+        prompt: str,
+        build_command: str,
+        on_event=None,
+        look_key: str = "",
+        looks: int = 0,
+        fetch_key: str = "",
+        fetches: int = 0,
+    ) -> EngineResult:
+        # Before the unlink below, and before anything else. A person
+        # without Claude Code installed should get that sentence and an
+        # untouched repository, not a deleted file and then the
+        # sentence.
+        _claude_binary()
+        report_file = repo / ".drydock-report.json"
+        report_file.unlink(missing_ok=True)
+
+        # The turn budget is stated, because a worker that does not know it
+        # has one spends the end of it proving work that something else is
+        # about to verify anyway, and is cut off before it can report.
+        instruction = (
+            f"{prompt}\n\n"
+            f"You have {self.max_turns} turns. Use roughly the first two "
+            "thirds for the item itself and leave the rest; the suite is run "
+            "for you afterwards, so turns spent demonstrating that your change "
+            "works are turns taken from making it work.\n\n"
+            "The last thing you do is write .drydock-report.json in the "
+            "repository root, containing exactly this JSON and nothing else:\n"
+            f"{_the_shape()}\n"
+            # The ledger. Optional, and worth filling in: a green suite
+            # says the suite is green, not that what was asked for was
+            # done, and `evidence` is the only place the difference gets
+            # written down. Statuses are not yours to write - you say
+            # what the evidence is, and this program says what it is
+            # worth after trying it.
+            "`evidence` is a list, one entry per requirement in the item, "
+            'each {"requirement": "<quote the item>", "kind": "...", '
+            '"pointer": "..."}. Use kind "test" with a pointer like '
+            "`tests/test_x.py::test_y` for anything a test shows - name an "
+            "existing test when one already shows it rather than writing a "
+            'second. Use kind "limitation" with the pointer saying, in a '
+            "sentence, what you could not show and how you read the "
+            "requirement instead. Do not write a status: whether a test "
+            "passed is decided by running it, not by saying so. A "
+            "requirement you cannot express as either is still worth an "
+            "entry - an unexpressed requirement is the one that gets "
+            "quietly skipped.\n"
+            "Set done to false if the item could not be done as written. Put "
+            "anything outside the item's scope into noticed rather than fixing "
+            "it. An item that was finished and not reported is thrown away.\n\n"
+            "If the item cannot be done because it contradicts itself or the "
+            "direction, or because it turns on something nobody has decided, "
+            "do not guess and do not do half of it. Put the one thing you "
+            "need settled into `question`, as a question with the options you "
+            "can see, and change nothing. Whoever wrote the item will answer "
+            "and you will be asked again. Use this once and only for a "
+            "decision that is not yours to make - not for anything you could "
+            "find out by reading the repository."
+        )
+
+        ran = self._worker(
+            repo,
+            system,
+            instruction,
+            build_command,
+            on_event,
+            look_key=look_key,
+            looks=looks,
+            fetch_key=fetch_key,
+            fetches=fetches,
+        )
+
         if not report_file.exists():
             # A worker that fails has to say why. This used to report only
             # that no report appeared, which is the one fact that was already
             # obvious, while the actual reason - a turn limit, a refused
             # permission, a crash - sat unread in a pipe.
-            why = (process.stderr.read() or "").strip()[-1200:]
-            if overran == "silence":
+            why = ran.stderr
+            if ran.overran == "silence":
                 # It was this program that killed it, so the exit code is our
                 # own signal and says nothing.
                 reason = (
                     f"it showed nothing at all for {SILENT_LIMIT // 60} "
-                    f"minutes and was stopped. It got through {turns} turns "
+                    f"minutes and was stopped. It got through {ran.turns} turns "
                     "first. This is not an item that was too large; it is a "
                     "worker that stopped working, usually on a connection "
                     "that stalled, and the same item is worth trying again"
                 )
-            elif overran:
+            elif ran.overran:
                 reason = (
                     f"it ran for {self.seconds / 60:.0f} minutes without "
-                    f"finishing and was stopped. It got through {turns} turns"
+                    f"finishing and was stopped. It got through {ran.turns} turns"
                 )
             else:
                 reason = "the worker stopped without writing a report"
-                if process.returncode:
-                    reason += f" and exited {process.returncode}"
-                ours = _SIGNALLED.pop(process.pid, "")
-                if _was_killed(process.returncode):
+                if ran.code:
+                    reason += f" and exited {ran.code}"
+                ours = ran.ours
+                if ran.killed:
                     reason += (
                         f". This program stopped it: {ours}"
                         if ours
@@ -1212,7 +1330,7 @@ class ClaudeCodeEngine:
                         "That is usually a request that stalled, and it says "
                         "nothing about the item"
                     )
-            if not overran and turns >= self.max_turns:
+            if not ran.overran and ran.turns >= self.max_turns:
                 reason += (
                     f". It used all {self.max_turns} turns it was given, which "
                     "usually means the item is too large to be one item"
@@ -1240,20 +1358,148 @@ class ClaudeCodeEngine:
                 # stopped working, which is not the item's fault and is
                 # worth trying again. A worker that used its whole clock
                 # really did use it, and would use it again.
-                died=overran == "silence"
-                or (_was_killed(process.returncode) and not overran),
-                dollars=dollars,
-                turns=turns,
+                died=ran.died_unasked(),
+                dollars=ran.dollars,
+                turns=ran.turns,
             )
         payload = json.loads(report_file.read_text())
         report_file.unlink(missing_ok=True)
         return EngineResult(
             **{s.name: s.of(payload) for s in WRITTEN},
-            dollars=dollars,
-            turns=turns,
+            dollars=ran.dollars,
+            turns=ran.turns,
         )
 
-    def _read(self, process, on_event) -> tuple[float, int, str]:
+    def autonomous(
+        self,
+        repo: Path,
+        system: str,
+        task: str,
+        build_command: str,
+        on_event=None,
+        look_key: str = "",
+        looks: int = 0,
+        fetch_key: str = "",
+        fetches: int = 0,
+        resume: str = "",
+        feedback: str = "",
+    ) -> Done:
+        """One agent, the whole task, in one session.
+
+        The difference from `work` is not the flags - they are the same
+        flags, from the same place - it is what is asked and what is
+        concluded. There is no item, no plan and no question channel,
+        because there is nobody on the other end of one; and the report
+        is read if it is there rather than required, because requiring
+        it made the last act of a finished job the act that could
+        destroy it.
+
+        `resume` continues the session this returned last time, with
+        `feedback` as the only new instruction. That is a correction
+        rather than a restart: the worker still has the task and its own
+        change in front of it.
+        """
+        _claude_binary()  # see `work`: refuse before touching the repository
+        report_file = repo / ".drydock-report.json"
+        # Before, not after. A report left by the previous attempt would
+        # otherwise be read as this one's, which is a correction that
+        # reports the success of the thing it was sent to fix.
+        report_file.unlink(missing_ok=True)
+
+        instruction = feedback if resume else self._the_whole_task(task)
+        ran = self._worker(
+            repo,
+            system,
+            instruction,
+            build_command,
+            on_event,
+            look_key=look_key,
+            looks=looks,
+            fetch_key=fetch_key,
+            fetches=fetches,
+            resume=resume,
+        )
+
+        payload: dict = {}
+        if report_file.exists():
+            try:
+                payload = json.loads(report_file.read_text())
+            except ValueError:
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            report_file.unlink(missing_ok=True)
+
+        said = {s.name: s.of(payload) for s in WRITTEN} if payload else {}
+        capped = not ran.overran and ran.turns >= self.max_turns
+        why = _what_the_process_did(ran, self.max_turns, self.seconds)
+        return Done(
+            session=ran.session or resume,
+            said_done=said.get("done") if payload else None,
+            summary=said.get("summary", ""),
+            noticed=said.get("noticed", []),
+            evidence=said.get("evidence", []),
+            question=said.get("question", ""),
+            turns=ran.turns,
+            capped=capped,
+            overran=ran.overran,
+            died=ran.died_unasked(),
+            walled=hit_a_wall(f"{why}\n{ran.stderr}"),
+            dollars=ran.dollars,
+            why=why,
+        )
+
+    def _the_whole_task(self, task: str) -> str:
+        """What one autonomous agent is told.
+
+        Shorter than the engineer's instruction because most of that was
+        about an item somebody else wrote: what was in scope, what to do
+        about a contradiction in it, who to ask. None of that exists
+        here. What is left is the task, the bounds, and what this
+        program is going to do with the result.
+        """
+        return (
+            f"{task}\n\n"
+            "You own this from here. Nothing has been planned for you and "
+            "nothing will be: decide what to change, change it, and check "
+            "your own work as you go. There is no planner to ask and no "
+            "second worker coming.\n\n"
+            "When you stop, this program runs the project's build and its "
+            "suite itself, counts the tests against the count from before "
+            "you started, and reads your diff for tests that were removed, "
+            "skipped or weakened. Those are not gates you pass by saying so "
+            "- they run against whatever you leave behind - so turns spent "
+            "demonstrating that your change works are turns taken from "
+            "making it work.\n\n"
+            f"You have {self.max_turns} turns and about "
+            f"{self.seconds / 60:.0f} minutes.\n\n"
+            "Write .drydock-report.json in the repository root, containing "
+            f"exactly this JSON and nothing else:\n{_the_shape()}\n"
+            "Write it as soon as the work is done, not as the last thing "
+            "you do. It is read when it is there and the run does not "
+            "depend on it - what changed is read from the repository "
+            "either way - but it is where your account of the work goes, "
+            "and the one thing it cannot survive is being the act that "
+            "runs out of turns. That happened: a finished site, twenty-"
+            "seven passing tests, and the report was the sixtieth turn.\n"
+            "`evidence` is a list, one entry per requirement in the task, "
+            'each {"requirement": "<quote the task>", "kind": "...", '
+            '"pointer": "..."}. Use kind "test" with a pointer like '
+            "`tests/test_x.py::test_y` for anything a test shows - name an "
+            "existing test when one already shows it rather than writing a "
+            'second. Use kind "limitation" with the pointer saying, in a '
+            "sentence, what you could not show and how you read the "
+            "requirement instead. Do not write a status: whether a test "
+            "passed is decided by running it, not by saying so.\n"
+            "If something cannot be settled from the repository, take the "
+            "most reasonable reading, do the work, and put the decision in "
+            "`noticed`. Do not stop to ask: nobody is waiting to answer, "
+            "and a run that stops for a question is a run that did "
+            "nothing. Anything outside what was asked goes in `noticed` "
+            "rather than being fixed."
+        )
+
+    def _read(self, process, on_event) -> tuple[float, int, str, str]:
         """Drain the worker's output, and stop it if it runs over its time.
 
         The timer runs on its own thread because reading a pipe blocks: a
@@ -1347,6 +1593,11 @@ class ClaudeCodeEngine:
         heartbeat.start()
 
         dollars, turns, counted = 0.0, 0, 0
+        # The session this worker is in, so a correction can carry on in
+        # it. Announced in the init event and repeated in the result; the
+        # last one seen is kept, because a resumed session reports the id
+        # it is continuing and that is the one to use next.
+        session = ""
         try:
             for line in process.stdout:
                 line = line.strip()
@@ -1359,6 +1610,8 @@ class ClaudeCodeEngine:
                 # A field present but null is not a number. The worker's
                 # output is a wire format from another program and the only
                 # safe assumption about it is that it is JSON.
+                if isinstance(event.get("session_id"), str) and event["session_id"]:
+                    session = event["session_id"]
                 if isinstance(event.get("total_cost_usd"), int | float):
                     dollars = event["total_cost_usd"]
                 # The worker reports its own turn count, but only in the
@@ -1393,8 +1646,8 @@ class ClaudeCodeEngine:
         # is too large" and "this worker stopped working", so the caller is
         # told which rather than that one of them did.
         if silent.is_set():
-            return dollars, turns, "silence"
-        return dollars, turns, "clock" if overran.is_set() else ""
+            return dollars, turns, "silence", session
+        return dollars, turns, "clock" if overran.is_set() else "", session
 
     def structured(
         self,
@@ -1591,6 +1844,32 @@ def hit_a_wall(text: str) -> str:
         if mark in said:
             return because
     return ""
+
+
+def _what_the_process_did(ran: "Ran", turns: int, seconds: float) -> str:
+    """One sentence about the process, with no conclusion in it.
+
+    Deliberately says nothing about the work. "It used all 60 turns"
+    used to be followed by "which usually means the item is too large",
+    and that sentence sent a finished job to be split into three.
+    """
+    if ran.overran == "silence":
+        return (
+            f"it showed nothing for {SILENT_LIMIT // 60} minutes and was "
+            f"stopped, after {ran.turns} turns"
+        )
+    if ran.overran:
+        return f"it ran out of its {seconds / 60:.0f} minutes, after {ran.turns} turns"
+    said = f"it stopped after {ran.turns} turns"
+    if ran.turns >= turns:
+        said += f", which is every one of the {turns} it was given"
+    if ran.code:
+        said += f", exiting {ran.code}"
+    if ran.killed and not ran.ours:
+        said += ". Nothing in this program asked it to stop"
+    elif ran.killed:
+        said += f". This program stopped it: {ran.ours}"
+    return said
 
 
 def _why_it_stopped(which: str, seconds: float) -> str:

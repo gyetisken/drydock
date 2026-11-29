@@ -14,7 +14,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import deliver, money, outcome, solo
+from . import deliver, lifecycle, money, outcome, solo
 from .analyst import baseline, survey
 from .detect import detect, installed, is_empty
 from .engines import stop_workers
@@ -290,10 +290,10 @@ def _read_and_plan_in_one(run, repo, chain, skills, policy, args) -> int:
     from .detect import count, has_a_face
     from .start import begin
 
-    # The profile, rather than the default argument. This function is
-    # only reached on a fast run today, and a reader should not have to
-    # know that to know which path is taken.
-    if solo.wanted(policy.profile):
+    # One agent, on every profile. What the profile changes is what it
+    # may spend and how much correction it gets, not which architecture
+    # runs it. `DRYDOCK_PLANNED=1` is the way back.
+    if solo.wanted():
         return _one_agent(run, repo, chain, policy)
 
     empty = is_empty(chain)
@@ -411,9 +411,18 @@ def _cmd_do(args) -> int:
     policy = at_least(
         of(getattr(args, "profile", "") or Settings.load().profile), raised.floor
     )
-    why = solo.why_it_planned(policy.profile)
+    # The risk floor, said out loud. It is the one thing that still
+    # changes how a run is treated without anybody asking for it, and
+    # the architecture it runs on is the same either way.
+    if raised:
+        print(
+            f"\nprofile: {policy.profile}, raised because this names "
+            f"{raised.why}. One agent either way; a raised run gets more "
+            "correction and the diff is read."
+        )
+    why = solo.why_it_planned()
     if why:
-        print(f"\n{why}" + (f" ({raised.why})" if raised else ""))
+        print(f"\n{why}")
 
     said = _cmd_survey(args)
     if said:
@@ -507,6 +516,26 @@ def _cmd_run(args) -> int:
         clock.start()
 
     try:
+        if lifecycle.takes_it(run):
+            # One agent owns the task. No survey, no planner, no item
+            # decomposition, no second worker: the session, the gates,
+            # and a bounded correction in the same session if a gate
+            # refuses. `DRYDOCK_PLANNED=1` runs the loop below instead.
+            run = lifecycle.once(
+                run,
+                policy=_policy_of(run),
+                engine=run.engine,
+                model=args.model or run.model,
+                on_event=event_printer("      "),
+                on_item=on_item,
+                should_stop=lambda: out_of_time["yes"],
+            )
+            print(f"\n{outcome.block(run)}\n")
+            print(_spend(run))
+            said = _by_station(run)
+            if said:
+                print(said)
+            return 0
         run = execute(
             run,
             stop_after=args.items,

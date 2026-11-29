@@ -28,6 +28,10 @@ def test_worker_configuration_does_not_require_claude_on_path(tmp_path, monkeypa
     "method,argument,filename",
     [
         ("work", "npm run build", ".drydock-report.json"),
+        # The autonomous session is a second way in and refuses the
+        # same way: the report it is about to delete is somebody's file
+        # until a worker can actually be started.
+        ("autonomous", "npm run build", ".drydock-report.json"),
         ("structured", "{}", ".drydock-out.json"),
     ],
 )

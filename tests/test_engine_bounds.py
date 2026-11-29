@@ -58,7 +58,7 @@ def engine(minutes=0.02):
 
 def test_a_worker_that_answers_is_read_normally():
     fake = Fake(['{"total_cost_usd": 0.4, "num_turns": 7}\n'])
-    dollars, turns, overran = engine(minutes=5)._read(fake, None)
+    dollars, turns, overran, _session = engine(minutes=5)._read(fake, None)
     assert (dollars, turns, overran) == (0.4, 7, "")
     assert not fake.terminated
 
@@ -68,7 +68,7 @@ def test_a_worker_that_goes_quiet_is_stopped():
     blocks forever. The timer runs on its own thread for exactly that."""
     fake = Fake(['{"num_turns": 1}\n'] * 50, linger=0.1)
     started = time.time()
-    _dollars, _turns, overran = engine(minutes=0.01)._read(fake, None)
+    _dollars, _turns, overran, _session = engine(minutes=0.01)._read(fake, None)
     assert overran == "clock"
     assert fake.terminated
     assert time.time() - started < 5
@@ -167,7 +167,7 @@ class TestCountingTurns:
         from drydock.engines import ClaudeCodeEngine
 
         lines = [json.dumps({"type": "assistant", "message": {"content": []}})] * 5
-        _, turns, _ = ClaudeCodeEngine()._read(_Says(lines), None)
+        _, turns, _, _ = ClaudeCodeEngine()._read(_Says(lines), None)
         assert turns == 5
 
     def test_the_worker_s_own_count_wins_when_it_is_larger(self):
@@ -180,7 +180,7 @@ class TestCountingTurns:
             json.dumps({"type": "assistant", "message": {"content": []}}),
             json.dumps({"type": "result", "num_turns": 9, "total_cost_usd": 0.4}),
         ]
-        _, turns, _ = ClaudeCodeEngine()._read(_Says(lines), None)
+        _, turns, _, _ = ClaudeCodeEngine()._read(_Says(lines), None)
         assert turns == 9
 
     def test_a_count_that_arrives_low_does_not_undo_what_was_seen(self):
@@ -191,7 +191,7 @@ class TestCountingTurns:
         lines = [json.dumps({"type": "assistant", "message": {"content": []}})] * 4 + [
             json.dumps({"type": "result", "num_turns": 1})
         ]
-        _, turns, _ = ClaudeCodeEngine()._read(_Says(lines), None)
+        _, turns, _, _ = ClaudeCodeEngine()._read(_Says(lines), None)
         assert turns == 4
 
 
@@ -232,7 +232,7 @@ class TestAWorkerThatStopsProducingAnything:
         monkeypatch.setattr(engines, "SILENT_LIMIT", 0.1)
 
         worker = _Silent(for_seconds=0.5)
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=10)._read(worker, None)
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=10)._read(worker, None)
         assert stopped == "silence"
 
     def test_the_two_reasons_are_told_apart(self, monkeypatch):
@@ -244,7 +244,7 @@ class TestAWorkerThatStopsProducingAnything:
         monkeypatch.setattr(engines, "SILENT_LIMIT", 1000)
 
         worker = _Silent(for_seconds=0.5)
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=0.002)._read(worker, None)
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=0.002)._read(worker, None)
         assert stopped == "clock"
 
     def test_a_worker_that_keeps_talking_is_not_stopped(self, monkeypatch):
@@ -256,7 +256,9 @@ class TestAWorkerThatStopsProducingAnything:
         monkeypatch.setattr(engines, "SILENT_LIMIT", 0.1)
 
         lines = [json.dumps({"type": "assistant", "message": {"content": []}})] * 3
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=10)._read(_Says(lines), None)
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=10)._read(
+            _Says(lines), None
+        )
         assert stopped == ""
 
 
@@ -270,7 +272,7 @@ class TestTheWorkersOutputIsNotTrusted:
         from drydock.engines import ClaudeCodeEngine
 
         lines = [json.dumps({"type": "result", "num_turns": None})]
-        _, turns, _ = ClaudeCodeEngine()._read(_Says(lines), None)
+        _, turns, _, _ = ClaudeCodeEngine()._read(_Says(lines), None)
         assert turns == 0
 
     def test_a_null_price_does_not_become_the_price(self):
@@ -282,13 +284,13 @@ class TestTheWorkersOutputIsNotTrusted:
             json.dumps({"type": "result", "total_cost_usd": 0.4}),
             json.dumps({"type": "result", "total_cost_usd": None}),
         ]
-        dollars, _, _ = ClaudeCodeEngine()._read(_Says(lines), None)
+        dollars, _, _, _ = ClaudeCodeEngine()._read(_Says(lines), None)
         assert dollars == 0.4
 
     def test_a_line_that_is_not_an_object_is_skipped(self):
         from drydock.engines import ClaudeCodeEngine
 
-        _, turns, _ = ClaudeCodeEngine()._read(_Says(["{ not json", "[]", ""]), None)
+        _, turns, _, _ = ClaudeCodeEngine()._read(_Says(["{ not json", "[]", ""]), None)
         assert turns == 0
 
 
@@ -535,7 +537,7 @@ class TestAWorkerNobodyIsWatching:
             )
             for _ in range(30)
         ]
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=10)._read(
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=10)._read(
             _Dribbles(lines, gap=0.03), None
         )
         assert stopped == ""
@@ -572,7 +574,7 @@ class TestBusyAgainstStuck:
             )
             for _ in range(40)
         ]
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=10)._read(
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=10)._read(
             _Dribbles(fragments, gap=0.02), None
         )
         assert stopped == ""
@@ -584,7 +586,7 @@ class TestBusyAgainstStuck:
         monkeypatch.setattr(engines, "QUIET_AFTER", 1000)
         monkeypatch.setattr(engines, "SILENT_LIMIT", 0.2)
 
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=10)._read(
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=10)._read(
             _Silent(for_seconds=0.6), None
         )
         assert stopped == "silence"
@@ -713,7 +715,7 @@ class TestAWorkerStillWorkingWhenItsTimeRunsOut:
         # which costs a push and a wait every time it does. Nothing about
         # the behaviour needs the numbers to be small.
         worker = _Dribbles(_showing(12), gap=0.1)  # about 1.2s of output
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=0.0167)._read(
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=0.0167)._read(
             worker, lambda kind, text: said.append((kind, text))
         )  # 1.0s, extended once by 0.5s
 
@@ -730,7 +732,7 @@ class TestAWorkerStillWorkingWhenItsTimeRunsOut:
         monkeypatch.setattr(engines, "STILL_GOING", 0)
 
         worker = _Silent(for_seconds=0.6)
-        _, _, stopped = engines.ClaudeCodeEngine(minutes=0.002)._read(worker, None)
+        _, _, stopped, _ = engines.ClaudeCodeEngine(minutes=0.002)._read(worker, None)
 
         assert stopped == "clock"
 
@@ -765,3 +767,39 @@ def _showing(count: int) -> list[str]:
         )
         for _ in range(count)
     ]
+
+
+class TestTheSessionComesBack:
+    """A correction carries on in the session the work was done in, so
+    the id has to reach the caller. Without it the only way to send
+    feedback is a new worker that starts by reading the repository
+    again - which is what the architecture before this one did."""
+
+    def test_the_init_event_names_it(self):
+        lines = [
+            '{"type":"system","subtype":"init","session_id":"abc-123"}',
+            '{"type":"assistant"}',
+        ]
+        _, _, _, session = ClaudeCodeEngine()._read(_Says(lines), None)
+        assert session == "abc-123"
+
+    def test_the_last_one_seen_is_the_one_kept(self):
+        """A resumed session reports the id it is continuing, and that
+        is the one the next attempt has to use."""
+        lines = [
+            '{"type":"system","subtype":"init","session_id":"first"}',
+            '{"type":"result","session_id":"second"}',
+        ]
+        _, _, _, session = ClaudeCodeEngine()._read(_Says(lines), None)
+        assert session == "second"
+
+    def test_nothing_is_invented_when_it_is_not_there(self):
+        _, _, _, session = ClaudeCodeEngine()._read(
+            _Says(['{"type":"assistant"}']), None
+        )
+        assert session == ""
+
+    def test_a_null_session_is_not_a_session(self):
+        lines = ['{"type":"result","session_id":null}']
+        _, _, _, session = ClaudeCodeEngine()._read(_Says(lines), None)
+        assert session == ""

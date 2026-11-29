@@ -144,13 +144,21 @@ class TestItSaysWhichPathItIsTaking:
     nothing said.
     """
 
-    def test_it_says_so_when_the_profile_plans(self, project, monkeypatch, capsys):
+    def test_it_says_when_the_risk_floor_raised_it(self, project, monkeypatch, capsys):
+        """The one thing that still changes how a run is treated without
+        anybody asking. The architecture is the same either way, and the
+        message says so."""
         monkeypatch.delenv(solo.BACK, raising=False)
         monkeypatch.setattr(cli, "_cmd_survey", lambda args: 7)
-        args = argparse.Namespace(repo=str(project), task="fix it", profile="balanced")
+        args = argparse.Namespace(
+            repo=str(project),
+            task="migrate the users table to the new schema",
+            profile="fast",
+        )
         assert cli._cmd_do(args) == 7
         said = capsys.readouterr().out
-        assert "balanced plans the work" in said
+        assert "deep" in said
+        assert "One agent either way" in said
 
     def test_it_says_nothing_when_one_agent_takes_it(
         self, project, monkeypatch, capsys
@@ -195,16 +203,13 @@ class TestItSaysWhichPathItIsTaking:
         assert "_one_agent(" in inspect.getsource(cli._read_and_plan_in_one)
         assert "_one_agent(" not in inspect.getsource(cli._cmd_do)
 
-    def test_one_agent_is_the_default_for_fast(self, monkeypatch):
+    def test_one_agent_is_the_default_on_every_profile(self, monkeypatch):
         monkeypatch.delenv(solo.FLAG, raising=False)
         monkeypatch.delenv(solo.BACK, raising=False)
-        assert solo.wanted("fast") is True
-        assert solo.wanted("deep") is False
+        assert solo.wanted() is True
 
 
-def test_the_fast_profile_constant_is_what_the_two_agree_on():
-    """`do` resolves the profile the same way `survey` does, and `solo`
-    compares against the same word."""
+def test_do_resolves_the_profile_the_way_survey_does():
     assert "at_least(" in inspect.getsource(cli._cmd_do)
     assert "floor_for(" in inspect.getsource(cli._cmd_do)
-    assert FAST == solo.ALONE == "fast"
+    assert FAST == "fast"

@@ -79,10 +79,33 @@ class TestItIsOffByDefault:
 
 
 class TestOnlyTheEngineersWorker:
-    def test_work_is_wrapped(self):
-        source = inspect.getsource(engines.ClaudeCodeEngine.work)
+    def test_the_one_place_a_worker_is_started_is_wrapped(self):
+        """`_worker` is where the jail goes, because it is the only place
+        a worker process is started.
+
+        It used to be `work`, and then there were two callers: the
+        legacy engineer and the autonomous session. A second copy of
+        this wrap is a second place for it to go missing, so there is
+        one, and the test below checks nothing else starts a process.
+        """
+        source = inspect.getsource(engines.ClaudeCodeEngine._worker)
         assert "if netjail.wanted():" in source
         assert "netjail.around(command, env, inside=repo)" in source
+
+    def test_both_ways_of_starting_a_worker_go_through_it(self):
+        for name in ("work", "autonomous"):
+            source = inspect.getsource(getattr(engines.ClaudeCodeEngine, name))
+            assert "self._worker(" in source, name
+            assert "subprocess.Popen(" not in source, name
+
+    def test_nothing_else_starts_one(self):
+        """One `Popen` of the Claude binary in the whole module."""
+        source = Path("src/drydock/engines.py").read_text()
+        starts = source.count("subprocess.Popen(")
+        assert starts == 2, (
+            "expected two: the worker and `structured`, which has no shell "
+            f"and no jail to need - found {starts}"
+        )
 
     def test_every_other_station_is_not(self):
         """`structured` is the analyst, the planner, the reviewer and the
@@ -102,7 +125,7 @@ class TestOnlyTheEngineersWorker:
         assert [p.name for p in callers] == ["engineer.py"]
 
     def test_the_run_is_told(self):
-        source = inspect.getsource(engines.ClaudeCodeEngine.work)
+        source = inspect.getsource(engines.ClaudeCodeEngine._worker)
         assert 'on_event("tool", netjail.said())' in source
 
 
@@ -144,7 +167,7 @@ class TestAJailThatCannotBeBuiltRaises:
     def test_nothing_anywhere_catches_it_into_a_fallback(self):
         """A `try` around the wrap that carried on would be the whole
         guarantee undone."""
-        source = inspect.getsource(engines.ClaudeCodeEngine.work)
+        source = inspect.getsource(engines.ClaudeCodeEngine._worker)
         at = source.index("netjail.around")
         window = source[at - 200 : at + 200]
         assert "except" not in window
@@ -659,11 +682,11 @@ class TestTheTokenIsScopedAndTemporary:
     def test_the_item_forgets_its_token(self):
         """A worker holding one after its turn would hold authority over
         a repository it no longer has."""
-        source = inspect.getsource(engines.ClaudeCodeEngine.work)
+        source = inspect.getsource(engines.ClaudeCodeEngine._worker)
         assert "netjail.forget(token)" in source
 
     def test_it_is_only_issued_when_the_item_may_look(self):
-        source = inspect.getsource(engines.ClaudeCodeEngine.work)
+        source = inspect.getsource(engines.ClaudeCodeEngine._worker)
         at = source.index("netjail.an_errand")
         assert "if looks > 0 and look_key:" in source[at - 160 : at]
 

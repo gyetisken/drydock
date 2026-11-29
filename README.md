@@ -82,27 +82,65 @@ default branch.
 `drydock do` is `survey`, `plan` and `run` in one. The three still exist
 and still work separately when you want to read a plan before it runs.
 
-### One agent, or a plan first
+### One agent, from the sentence to the branch
 
-A `fast` run hands the task to one Claude Code session with no planning
-call in front of it. Measured on a multi-file refactor, the planning call
-spent 253 seconds deriving facts the engineer then derived again for
-itself over 17 files — about forty per cent of the wall clock on work that
-survived only as something re-read.
+A run is one Claude Code session that owns the whole task. It reads the
+repository, decides what the change is, makes it, and checks its own work
+as it goes. There is no survey, no planner, no item decomposition and no
+second worker - nothing asks a model anything before the work starts.
 
-`balanced` and `deep` still plan, because a plan is a second reading by
-somebody whose job is to read, and that is worth paying for when being
-wrong is expensive. A sentence naming a migration, authentication, money
-or a dropped table is raised to `deep` whatever its length, so it gets a
-plan even if you asked for `fast`.
+When it stops, drydock reads what is actually in the repository and
+verifies that: the build, the suite against the count from before, and the
+diff read for tests that were removed, skipped or weakened. If a gate
+refuses, the specific output goes back to **the same session** - resumed,
+with its context - for a bounded correction. If a gate still refuses after
+that, the work is reverted and the reason names the gate.
 
-The way back, on any profile:
+Work is reverted only when a code gate refuses it. That is the whole
+rule. A missing report is not a refusal, a used-up turn budget is not a
+refusal, and no model's opinion is a refusal.
+
+The profile changes what a run may spend, not how it runs:
+
+| | turns | clock | corrections | the page is looked at |
+|---|---|---|---|---|
+| **fast** | 120 | 20 min | 1 | once, at the end |
+| **balanced** | 160 | 30 min | 1 | at the end |
+| **deep** | 240 | 45 min | 2 | at the end |
+
+A sentence naming a migration, authentication, money or a dropped table is
+raised to `deep` whatever was asked for. Same architecture, more
+correction.
+
+The way back to the old architecture - the survey, the planner, the item
+loop, the automatic splitting - on any profile:
 
 ```sh
 DRYDOCK_PLANNED=1 uv run drydock do --repo ~/code/my-project "..."
 ```
 
-`drydock do` says which of the two it took, and why, before it starts.
+#### Why it works this way
+
+A real job, 29 November 2026. The engineer built a food-truck site, got
+twenty-seven tests passing, started the project, looked at the rendered
+page at two widths, found two real problems, fixed them, re-ran the suite,
+and wrote its report saying `done: true`.
+
+Drydock threw all of it away, split the task into three, and started a new
+worker that began by reading the repository again.
+
+The cause was one line. The session transcript holds 65 assistant messages
+and 43 tool results, and exactly one tool call in it was never executed:
+the last one, `Write .drydock-report.json`. The turn cap was sixty; the
+report was the sixtieth turn. drydock read the missing file as a failed
+item, reverted the work, asked a model whether the task could be split,
+and split it.
+
+Every step did what it was written to do. The architecture was wrong: the
+only channel for "did it work" was a file the agent had to write as its
+last act, and the turn cap could delete that act. So the channel is gone -
+what was done is read from the repository, and the report is read when it
+is there.
 
 ### Money
 
@@ -177,9 +215,28 @@ prompt asking the model to behave; it is arithmetic over two numbers.
 
 ## The crew
 
-Nine stations. Four of them can refuse, and two of those are code rather
-than a model.
+One agent does the work. Four things check it, and two of those are code.
 
+| | What it does | Can refuse |
+|---|---|---|
+| **the agent** | Reads the repository, decides what the change is, makes it, tests it, looks at it | |
+| **Verifier** | Builds it and runs the suite, and compares the test count to the baseline | ✓ code |
+| **Inspector** | Reads the diff for silenced tests, weakened assertions, committed secrets, and files whose bytes do not match their extension | ✓ code |
+| **Evidence Ledger** | Weighs what the agent claimed: runs the tests it named, and says `check passed`, `self-reported` or `not verified` for each requirement | reports |
+| **Critic** | Renders the finished page in a headless browser and looks at it, at phone and desktop width | reports |
+
+The Critic exists because a page can pass every test and still be wrong. It
+has caught an hours table that rendered seven day names and no times: the
+markup was correct, the times were near-black on a black ground, and no
+test can see that. It reads rather than refuses now - what it finds goes to
+the person and, when a gate has also refused, into the correction.
+
+### The legacy crew, behind the flag
+
+`DRYDOCK_PLANNED=1` runs what this program was until 29 November 2026:
+nine stations, of which four of them can refuse, and two of those are
+code. It is kept because a path that worked for months should not be
+deleted on the strength of the runs that replaced it.
 
 | Station | What it does | Can refuse |
 |---|---|---|
@@ -189,41 +246,12 @@ than a model.
 | **Planner** | Turns it into items: as few as the work honestly needs, each one a working state | |
 | **Engineer** | Writes one item. Can stop and ask the planner a question rather than guess | |
 | **Verifier** | Builds it and runs the suite, and compares the test count to the baseline | ✓ code |
-| **Inspector** | Reads the diff for silenced tests, weakened assertions, committed secrets, and files whose bytes do not match their extension | ✓ code |
+| **Inspector** | Reads the diff for silenced tests, weakened assertions and committed secrets | ✓ code |
 | **Reviewer** | Reads the diff against what the item said it would do | ✓ |
-| **Critic** | Renders the page in a headless browser and looks at it, at phone and desktop width | ✓ |
+| **Critic** | Renders the page in a headless browser and looks at it | ✓ |
 
-The Critic exists because a page can pass every test and still be wrong. It
-has caught an hours table that rendered seven day names and no times: the
-markup was correct, the times were near-black on a black ground, and no test
-can see that.
-
-## What was asked, and who checked it
-
-A green suite says the suite is green. It does not say the thing you asked
-for was done, and the two were being reported as one thing. Measured: a run
-delivered a refactor whose sixty-three golden files matched byte for byte
-and whose thirty-one tests passed, and left the setting it was asked to
-consolidate written down in two files. Every gate passed. Every gate was
-right. None of them was asked the question.
-
-So the engineer supplies a requirement, a kind and a pointer, and never a
-status. The status is computed from what drydock could do with that pointer
-itself:
-
-| | |
-|---|---|
-| **check passed** | drydock ran this and it held |
-| **check failed** | drydock ran this and it did not — the only thing that stops an item |
-| **self-reported** | the engineer names a test drydock cannot scope to one test here |
-| **not verified** | nothing drydock can run, said plainly rather than executed because an agent asked |
-
-An entry also says where its evidence came from — a check drydock owns, a
-test that was already here, or a test written by the item that produced it.
-All three can pass; they are not the same evidence. Nothing is executed
-because an agent supplied it: a pointer has to be a test file inside the
-repository, with no spaces, no leading dash and nothing a shell would read
-as a second command.
+What replaced them is in `src/drydock/lifecycle.py`, which begins with the
+run that caused it.
 
 ## Two things it does that other tools do not
 
@@ -235,22 +263,17 @@ agents report the failure and leave the files where they are.
 item removes a test, adds a `skip`, or turns an assertion into a tautology,
 that is matched in the diff and the item goes back, whatever the suite says.
 
-## How much it does before it starts
+## How much it spends before it starts
 
-Not every request needs a plan, and some need one whatever they look like.
-The depth is chosen before any model is called, by reading the sentence and
-the repository, and it is shown and can be overruled.
+Nothing. There is no reading stage, no planning call and no classifier: the
+first model request a run makes is the agent starting the work.
 
-| | |
-|---|---|
-| **Automatic** | reads the request and the repository, then picks |
-| **No plan** | starts now. Build, tests and the scope check still run |
-| **Plan first** | a brief, acceptance criteria, and your approval |
-| **Extra careful** | more time, three attempts, work split further |
-
-A sentence naming a migration, authentication, money or a dropped table has
-a floor under it and gets a plan whatever its length, because a short
-sentence about a dangerous thing reads exactly like a short sentence.
+What is decided beforehand is what the run may spend, and that is read off
+a profile and the sentence. A sentence naming a migration, authentication,
+money or a dropped table has a floor under it and is raised to `deep`
+whatever was asked for, because a short sentence about a dangerous thing
+reads exactly like a short sentence. Raising it buys more correction and a
+longer clock - not a different program.
 
 ## Two that took measuring
 
@@ -280,9 +303,10 @@ run and a setting that starts off. When you do ask, its body is the
 evidence rather than a summary:
 
 - the test count before any of this, and now
-- each item that landed, with its commit
-- what each of the four gates said about each commit
-- what was planned and did not land, and why
+- the commit, and what changed in it
+- what each gate said about it, and what the evidence ledger made of
+  every requirement the agent claimed
+- what the agent noticed and deliberately left alone
 
 The diff is the description of the change. The body is the part a reviewer
 cannot get from the diff.

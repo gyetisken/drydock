@@ -29,18 +29,26 @@ commit, the revert, the retry, the budget, the risk floor, the
 confinement - works on items and keeps working, untouched, because what
 it is handed is still an item.
 
-This is what a `fast` run does. It was `DRYDOCK_SOLO=1` for as long as
-it took to measure, and the measurement is in the paragraph above: the
-planning call derived facts the engineer then derived again for itself.
-`balanced` and `deep` still plan, because a plan is worth paying for
-when being wrong is expensive, and that is what those profiles are for.
+This is what every run does now, on every profile. It was
+`DRYDOCK_SOLO=1` while it was being measured, then the default for
+`fast`, and now there is one execution architecture: `lifecycle.once`,
+one agent, with the profile deciding how much correction and review it
+gets rather than deciding what the program is. Requirement, in the
+words of the person who pays for it: "Use the same execution engine for
+FAST and DEEP. Profiles should change policies, not the underlying
+architecture."
 
-The way back is `DRYDOCK_PLANNED=1`, which puts the planning call in
-front of the work on every profile. It is kept because one measurement
-on one repository is not enough to delete a path that worked for
-months, and because the first thing anybody needs when this turns out
-to be wrong somewhere nobody looked is a way to run the old thing
-without reinstalling anything.
+What the profile still decides: the turn and clock budget, how many
+bounded corrections a verified failure gets, whether a reviewer reads
+the diff, when anybody looks at the page, and the risk floor that
+raises a migration to `deep` whatever was asked for.
+
+The way back is `DRYDOCK_PLANNED=1`, which runs the planning call and
+the item loop exactly as they were. It is kept because a path that
+worked for months should not be deleted on the strength of the runs
+that replaced it, and because the first thing anybody needs when the
+new one is wrong somewhere nobody looked is the old one, without
+reinstalling anything.
 """
 
 import os
@@ -56,23 +64,24 @@ FLAG = "DRYDOCK_SOLO"
 # The way back to a planning call before the work, on any profile.
 BACK = "DRYDOCK_PLANNED"
 
-# The profile that works this way. The others plan.
-ALONE = "fast"
-
 # Long enough to say what the job is, short enough to read in a list.
 TITLE = 72
 
 
-def wanted(profile: str = ALONE) -> bool:
-    """Whether this run hands the task to one agent.
+def wanted() -> bool:
+    """Whether this run is worked by one agent. Yes, unless asked otherwise.
 
-    The default for `fast`, and never for `balanced` or `deep`.
-    `DRYDOCK_PLANNED=1` turns it off everywhere - the documented way
-    back to the path that plans first.
+    No profile argument, and that is the architectural point: `fast`
+    and `deep` run the same way and differ in what they are allowed to
+    spend on it. The one thing that changes this answer is
+    `DRYDOCK_PLANNED=1`.
+
+    It took a profile for about a day, while one agent was what `fast`
+    meant. What that bought was two architectures to keep working and a
+    question every caller had to get right - the office got it wrong
+    immediately and ran a deep job on the experimental path.
     """
-    if _turned_off():
-        return False
-    return (profile or ALONE).strip().lower() == ALONE
+    return not _turned_off()
 
 
 def _turned_off() -> bool:
@@ -85,22 +94,18 @@ def _turned_off() -> bool:
     return os.environ.get(BACK, "") == "1" or os.environ.get(FLAG, "").strip() == "0"
 
 
-def why_it_planned(profile: str = ALONE) -> str:
+def why_it_planned() -> str:
     """Why this run planned first, when it did. Empty when it did not.
 
-    So a run that took the other path says which of the two reasons it
-    was, rather than leaving somebody to guess whether their flag
-    worked.
+    One reason left, and it is somebody's own setting. The profile is
+    not a reason any more.
     """
-    if wanted(profile):
+    if wanted():
         return ""
-    if _turned_off():
-        return (
-            f"{BACK}=1 or {FLAG}=0 is set, so the task was planned before it was worked"
-        )
     return (
-        f"this run is {profile}, and {profile} plans the work before doing "
-        "it. Only fast hands the task straight to one agent."
+        f"{BACK}=1 or {FLAG}=0 is set, so this run plans the work before "
+        "doing it: the legacy path, with the survey, the planner and the "
+        "item loop"
     )
 
 
