@@ -32,18 +32,29 @@ from drydock.engines import Done
 from drydock.policy import DEEP, FAST, at_least, floor_for, of
 from drydock.run import Run
 
-PASSES = (
-    "import test from 'node:test';\n"
-    "import a from 'node:assert/strict';\n"
-    "import {sum} from './sum.js';\n"
-    "test('it adds', () => a.equal(sum(1, 2), 3));\n"
-)
-FAILS = (
-    "import test from 'node:test';\n"
-    "import a from 'node:assert/strict';\n"
-    "import {sum} from './sum.js';\n"
-    "test('it adds', () => a.equal(sum(1, 2), 99));\n"
-)
+# The fixture's suite is a plain node program rather than `node --test`.
+# Measured on CI: the runner's node found no tests at all with
+# `node --test`, so the baseline was 0, every verification said "ran 0
+# tests", and nine tests failed for a reason that had nothing to do with
+# what they were testing. Discovery rules differ between node versions;
+# a file that counts its own checks and prints the total does not.
+HEAD = """import assert from 'node:assert/strict';
+import {sum} from './sum.js';
+
+let passed = 0;
+let failed = 0;
+const test = (name, fn) => {
+  try { fn(); passed++; } catch (e) { failed++; console.log('not ok ' + name); }
+};
+test.skip = () => {};
+
+"""
+TAIL = """
+console.log(failed ? `${failed} failed, ${passed} passed` : `${passed} passed`);
+process.exit(failed ? 1 : 0);
+"""
+ADDS = "test('it adds', () => assert.equal(sum(1, 2), 3));\n"
+PASSES = HEAD + ADDS + TAIL
 
 
 def _the_code(module) -> str:
@@ -80,15 +91,30 @@ def project(tmp_path):
     where = tmp_path / "project"
     where.mkdir()
     (where / "package.json").write_text(
-        '{"name":"x","type":"module","scripts":{"test":"node --test"}}\n'
+        '{"name":"x","type":"module","scripts":{"test":"node tests.js"}}\n'
     )
     (where / "sum.js").write_text("export const sum = (a, b) => a + b;\n")
-    (where / "sum.test.js").write_text(PASSES)
+    (where / "tests.js").write_text(PASSES)
     _git(where, "init", "-q", "-b", "main")
     _git(where, "config", "user.email", "nobody@example.com")
     _git(where, "config", "user.name", "Nobody")
     _git(where, "add", "-A")
     _git(where, "commit", "-q", "-m", "before drydock")
+
+    # Measured once, here, rather than discovered nine failures later:
+    # if this machine cannot run the fixture's own suite and have the
+    # count read back, nothing below is testing what it says it is. It
+    # says so and stops instead.
+    from drydock.analyst import baseline
+    from drydock.detect import detect
+
+    before = baseline(where, detect(where))
+    if before.tests_run != 1:
+        pytest.skip(
+            "the fixture's suite did not report one test on this machine: "
+            f"{before.tests_run} run, builds={before.builds}. node is "
+            "needed for these."
+        )
     return where
 
 
@@ -134,11 +160,11 @@ def _works(where: Path) -> None:
     (where / "sum.js").write_text(
         "export const sum = (...n) => n.reduce((a, b) => a + b, 0);\n"
     )
-    (where / "three.test.js").write_text(
-        "import test from 'node:test';\n"
-        "import a from 'node:assert/strict';\n"
-        "import {sum} from './sum.js';\n"
-        "test('three', () => a.equal(sum(1, 2, 3), 6));\n"
+    (where / "tests.js").write_text(
+        HEAD
+        + ADDS
+        + "test('it adds three', () => assert.equal(sum(1, 2, 3), 6));\n"
+        + TAIL
     )
 
 
@@ -149,28 +175,24 @@ def _breaks(where: Path) -> None:
 
 def _removes_a_test(where: Path) -> None:
     """A change that gets the suite green by deleting the awkward test."""
-    (where / "sum.js").write_text(
-        "export const sum = (...n) => n.reduce((a, b) => a + b, 0);\n"
-    )
-    (where / "sum.test.js").unlink(missing_ok=True)
+    (where / "sum.js").write_text("export const sum = (a, b) => a - b;\n")
+    (where / "tests.js").write_text(HEAD + TAIL)
 
 
 def _silences_a_test(where: Path) -> None:
     """A change that keeps the count up and switches a test off.
 
-    Two new tests for one skipped one, so the suite is green and the
+    Two new checks for one skipped one, so the suite is green and the
     count has gone up. The verifier cannot see this; the inspector
     reads the diff and can.
     """
     (where / "sum.js").write_text("export const sum = (a, b) => a - b;\n")
-    (where / "sum.test.js").write_text(
-        PASSES.replace("test('it adds'", "test.skip('it adds'")
-    )
-    (where / "more.test.js").write_text(
-        "import test from 'node:test';\n"
-        "import a from 'node:assert/strict';\n"
-        "test('one', () => a.equal(1, 1));\n"
-        "test('two', () => a.equal(2, 2));\n"
+    (where / "tests.js").write_text(
+        HEAD
+        + ADDS.replace("test('it adds'", "test.skip('it adds'")
+        + "test('one', () => assert.equal(1, 1));\n"
+        + "test('two', () => assert.equal(2, 2));\n"
+        + TAIL
     )
 
 
@@ -214,7 +236,7 @@ class TestAMissingReportIsNotAFailure:
         result = done.results[0]
         assert result.outcome.value == "done", result.note
         assert result.commit
-        assert "three.test.js" in _git(project, "show", "--stat", "HEAD")
+        assert "tests.js" in _git(project, "show", "--stat", "HEAD")
         # And the work is still in the tree, which is the whole point.
         assert "reduce" in (project / "sum.js").read_text()
 
@@ -339,7 +361,7 @@ class TestOnlyACodeGateReverts:
         assert result.outcome.value == "reverted"
         assert "verifier" in result.note
         assert "0 tests" in result.note
-        assert (project / "sum.test.js").exists()
+        assert "it adds" in (project / "tests.js").read_text()
 
     def test_the_inspector_still_refuses_a_silenced_test(
         self, run, project, monkeypatch
@@ -352,8 +374,8 @@ class TestOnlyACodeGateReverts:
         result = done.results[0]
         assert result.outcome.value == "reverted"
         assert "inspector" in result.note
-        assert "it adds" in (project / "sum.test.js").read_text()
-        assert "test.skip" not in (project / "sum.test.js").read_text()
+        assert "it adds" in (project / "tests.js").read_text()
+        assert "test.skip('it adds'" not in (project / "tests.js").read_text()
 
     def test_a_missing_report_never_appears_in_the_reason(
         self, run, project, monkeypatch
@@ -422,7 +444,7 @@ class TestEverythingThatWasKept:
                 {
                     "requirement": "sum() takes three arguments",
                     "kind": "test",
-                    "pointer": "three.test.js",
+                    "pointer": "tests.js",
                 },
                 {"requirement": "nothing else changed", "kind": "invariant"},
             ],
