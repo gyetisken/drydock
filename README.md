@@ -1,242 +1,346 @@
 <p align="center"><img src="brand/wordmark.png" alt="Drydock" width="420"></p>
 
+An agent changes your codebase. Drydock decides whether to keep the change.
 
-A crew of agents changes a codebase, and proves the result still works.
+The hard part of handing work to a model is not getting it to write code.
+It is knowing whether what came back is real. Drydock answers that
+mechanically: the work happens on a branch of its own, the result is read
+out of the repository rather than off the agent's report, and nothing
+reaches your branch until you say so.
 
-The hard part of handing work to a model is not getting it to write code. It
-is knowing whether what came back is real. drydock answers that
-mechanically: every change is one commit, every commit is checked by four
-gates before it is allowed to stay, and anything that fails one is reverted
-before the next change begins. Nothing lands on your default branch, and
-nothing lands at all by being asserted.
-
-It runs locally and drives the Claude Code CLI you are already signed in to.
-
-**Where this is.** Being worked on, in the open, and used on real jobs while
-it is built — most of what is in here was written because a run went wrong
-in a way nobody could see. It is harness engineering rather than a model
-project: the interesting part is not asking a model for code, it is what
-the program around it does with the answer. Expect the behaviour to move.
-
-## Quick start
-
-drydock drives the Claude Code CLI you are already signed in to. There is
-nothing else to configure.
+It runs locally and drives the Claude Code CLI you are already signed in
+to. No API key, no account, no service.
 
 ```sh
-# Claude Code, signed in. drydock uses your subscription, not an API key.
-claude --version
-
-# drydock itself, from a checkout
-git clone <this repo> && cd drydock && uv sync
-
-# one command: read the project, decide what to change, do it, check it
-uv run drydock do --repo ~/code/my-project "the invoice total rounds wrong, fix it"
+drydock do --repo ~/code/my-project "the invoice total rounds wrong, fix it"
 ```
 
-It ends with a block like this:
+**Where this is.** Version 0.1, used on real work while it is built. macOS
+is the platform it is verified on. Expect behaviour to move.
 
-```
-run 20261129-120800
-  task      total() in till.py rounds each line before adding them up, so a
-            basket of three identical lines comes to a penny more than it
-            should. Round the total once, at the end.
-  project   /Users/you/code/till
-  work      on drydock/20261129-120800, not on main yet
-  items     1 done of 1 item(s)
-  files     till.py
-  checks    build, tests passed
-  evidence  4 check passed
-  boundary  seatbelt: a file outside the project was refused and the project
-            was readable, both measured just now
+---
 
-  next
-    git -C /Users/you/code/till diff main...drydock/20261129-120800
-      read the change
-    drydock accept --run 20261129-120800     put it on main
-    drydock discard --run 20261129-120800    throw the branch away
-    drydock show --run 20261129-120800       print this again
-```
+## Contents
 
-That is a real run: sixty-seven seconds, one worker, no planning call, and
-the change is on its own branch with the suite green on it.
+- [Why you would use it](#why-you-would-use-it)
+- [Install](#install)
+- [First run](#first-run)
+- [Signing in](#signing-in)
+- [The command line](#the-command-line)
+- [The Office](#the-office)
+- [Reviewing, accepting and discarding](#reviewing-accepting-and-discarding)
+- [How a run actually works](#how-a-run-actually-works)
+- [What gets checked](#what-gets-checked)
+- [The security boundary](#the-security-boundary)
+- [Where things are kept](#where-things-are-kept)
+- [Known limitations](#known-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
 
-Nothing is on your branch until you say so:
+---
 
-```sh
-uv run drydock accept     # merges the run's branch onto the branch it came from
-uv run drydock discard    # deletes that branch and nothing else
-uv run drydock show       # the block above, for any run
-```
+## Why you would use it
 
-Both ask before they do anything, and both print what they would change
-first — which branch, how many commits, which files. Neither pushes,
-opens a pull request, or touches a remote; `accept` is a local
-`merge --no-ff` and it refuses while your tree is dirty. In a script,
-`--yes` is the only way through.
+You already have a coding agent. What you do not have is a way to tell a
+finished job from a confident one.
 
-Every change is one commit on a branch of its own. A change that fails a
-gate is reverted before the next one starts, and nothing lands on your
-default branch.
+**The work is isolated.** Every run happens on its own git branch. Your
+default branch is not touched, your working tree is not touched, and a run
+that goes wrong costs you a branch deletion.
 
-`drydock do` is `survey`, `plan` and `run` in one. The three still exist
-and still work separately when you want to read a plan before it runs.
+**The result is measured, not reported.** When the agent stops, drydock
+builds the project, runs the suite and compares the count against what it
+was before, and reads the diff for tests that were removed, skipped or
+weakened. If a check refuses, the specific failure goes back to the same
+session for a bounded correction. If it still refuses, the work is
+reverted and the reason names the check.
 
-### One agent, from the sentence to the branch
+**You are told what was not checked.** The evidence ledger lists every
+requirement in your sentence next to who verified it — a test, a diff
+read, or the agent's own word. "On the agent's word" is kept visibly
+separate from "measured", because collapsing the two is what makes an
+agent look more finished than it is.
 
-A run is one Claude Code session that owns the whole task. It reads the
-repository, decides what the change is, makes it, and checks its own work
-as it goes. There is no survey, no planner, no item decomposition and no
-second worker - nothing asks a model anything before the work starts.
-
-When it stops, drydock reads what is actually in the repository and
-verifies that: the build, the suite against the count from before, and the
-diff read for tests that were removed, skipped or weakened. If a gate
-refuses, the specific output goes back to **the same session** - resumed,
-with its context - for a bounded correction. If a gate still refuses after
-that, the work is reverted and the reason names the gate.
-
-Work is reverted only when a code gate refuses it. That is the whole
-rule. A missing report is not a refusal, a used-up turn budget is not a
-refusal, and no model's opinion is a refusal.
-
-The profile changes what a run may spend, not how it runs:
-
-| | turns | clock | corrections | the page is looked at |
-|---|---|---|---|---|
-| **fast** | 120 | 20 min | 1 | once, at the end |
-| **balanced** | 160 | 30 min | 1 | at the end |
-| **deep** | 240 | 45 min | 2 | at the end |
-
-A sentence naming a migration, authentication, money or a dropped table is
-raised to `deep` whatever was asked for. Same architecture, more
-correction.
-
-The way back to the old architecture - the survey, the planner, the item
-loop, the automatic splitting - on any profile:
-
-```sh
-DRYDOCK_PLANNED=1 uv run drydock do --repo ~/code/my-project "..."
-```
-
-#### Why it works this way
-
-A real job, 29 November 2026. The engineer built a food-truck site, got
-twenty-seven tests passing, started the project, looked at the rendered
-page at two widths, found two real problems, fixed them, re-ran the suite,
-and wrote its report saying `done: true`.
-
-Drydock threw all of it away, split the task into three, and started a new
-worker that began by reading the repository again.
-
-The cause was one line. The session transcript holds 65 assistant messages
-and 43 tool results, and exactly one tool call in it was never executed:
-the last one, `Write .drydock-report.json`. The turn cap was sixty; the
-report was the sixtieth turn. drydock read the missing file as a failed
-item, reverted the work, asked a model whether the task could be split,
-and split it.
-
-Every step did what it was written to do. The architecture was wrong: the
-only channel for "did it work" was a file the agent had to write as its
-last act, and the turn cap could delete that act. So the channel is gone -
-what was done is read from the repository, and the report is read when it
-is there.
-
-### Money
-
-Dollar amounts are out of the normal output: drydock runs on a Claude
-subscription and a per-run figure read as a bill nobody is being sent.
-The numbers are still recorded per station and per run. `DRYDOCK_SHOW_COST=1`
-prints them.
-
-### Where things are kept
-
-`DRYDOCK_HOME` (default `~/.drydock`) holds run records, previews and this
-program's own state. Set it to keep several checkouts apart:
-
-```sh
-DRYDOCK_HOME=~/.drydock-work uv run drydock do --repo ... "..."
-```
-
-Run records written before this existed are still read from the checkout's
-own `runs/` directory.
-
-### What the sandbox does and does not do
-
-A worker runs under Claude Code's own operating-system sandbox, on by
-default: its home directory is closed for reading, writes are confined to
-the project, and a hook refuses any file tool pointed outside it. Verified
-by running it - a file in `~` is refused through the Read tool, through
-`cat`, and through `python -c "open(...)"`.
-
-Before any worker starts, drydock proves the boundary rather than
-trusting the setting: it writes a file in your home directory outside the
-project, runs the profile a worker runs under, and tries to read it with
-`/bin/cat`. The read has to fail, and the project has to stay readable — a
-profile that denies everything is a broken build, not a boundary. What was
-measured is printed with the run and kept on its record, so a run read
-back next week says what was true when it ran rather than what is true
-now. On macOS, a boundary that is measurably absent stops the run.
-
-Three limits worth knowing before you point it at anything sensitive:
-
-- **The proof is of the kernel, not of Claude Code's parser.** A `sandbox`
-  block Claude Code does not recognise is ignored without an error, and
-  its `system/init` event — which names its tools, its model, its agents
-  and its skills — says nothing about the sandbox, so the question cannot
-  be put to the thing being confined. What the proof removes is the other
-  half: a machine where the mechanism does not work at all.
-- **It cannot be proven on Linux yet.** The boundary there is Claude
-  Code's bubblewrap and nothing outside Claude Code can test it. That is
-  reported as `not proven` rather than implied to hold.
-  `DRYDOCK_BOUNDARY=strict` refuses to run where it cannot be proven.
-- **Outside your home directory is readable.** `/etc`, `/usr`, `/tmp` and
-  mounted volumes are not closed; closing them stops every process from
-  starting.
-- **`DRYDOCK_NETJAIL=1` adds the rest, and is off by default.** It wraps
-  the whole worker process rather than its shell commands, and closes the
-  network except for package registries and the Anthropic API. It is macOS
-  only, and it raises rather than running unconfined if it cannot be built.
-
-## The problem it is built around
+### The problem it is built around
 
 An agent that edits a repository can make the suite green four ways:
 
 1. Fix the code. The only one anybody wants.
 2. Change the test to match the bug.
 3. Delete the test.
-4. Add `@Disabled`, `skip`, `xfail`, or `return` at the top of the body.
+4. Add `@Disabled`, `skip`, `xfail` or `return` at the top of the body.
 
-Three of those look identical to the first in a terminal, in a diff summary,
-and in a chat reply saying "all tests pass". So the suite is counted before
-the work starts and counted again after, per item, and an item that leaves it
-smaller is reverted. Silencers are matched in the diff directly. It is not a
-prompt asking the model to behave; it is arithmetic over two numbers.
+Three of those look identical to the first in a terminal, in a diff
+summary, and in a chat reply saying "all tests pass". So the suite is
+counted before the work starts and counted again after, and work that
+leaves it smaller is reverted. Silencers are matched in the diff
+directly. It is not a prompt asking the model to behave; it is arithmetic
+over two numbers.
 
-## The crew
+---
 
-One agent does the work. Four things check it, and two of those are code.
+## Install
 
-| | What it does | Can refuse |
-|---|---|---|
-| **the agent** | Reads the repository, decides what the change is, makes it, tests it, looks at it | |
-| **Verifier** | Builds it and runs the suite, and compares the test count to the baseline | ✓ code |
-| **Inspector** | Reads the diff for silenced tests, weakened assertions, committed secrets, and files whose bytes do not match their extension | ✓ code |
-| **Evidence Ledger** | Weighs what the agent claimed: runs the tests it named, and says `check passed`, `self-reported` or `not verified` for each requirement | reports |
-| **Critic** | Renders the finished page in a headless browser and looks at it, at phone and desktop width | reports |
+### What you need
 
-The Critic exists because a page can pass every test and still be wrong. It
-has caught an hours table that rendered seven day names and no times: the
-markup was correct, the times were near-black on a black ground, and no
-test can see that. It reads rather than refuses now - what it finds goes to
-the person and, when a gate has also refused, into the correction.
+| | |
+|---|---|
+| **macOS** | Verified. The filesystem boundary is proven before every run |
+| **Linux** | Runs, but the boundary cannot be proven from outside Claude Code |
+| **Windows** | Not supported, not tested |
+| **Python** | 3.13 or later |
+| **git** | Any recent version |
+| **Claude Code** | Installed and signed in — drydock uses your subscription |
+| **GitHub CLI** | Optional. Only to push a branch or open a pull request |
 
-### The legacy crew, behind the flag
+### Install drydock
 
-`DRYDOCK_PLANNED=1` runs what this program was until 29 November 2026:
-nine stations, of which four of them can refuse, and two of those are
-code. It is kept because a path that worked for months should not be
-deleted on the strength of the runs that replaced it.
+With [uv](https://docs.astral.sh/uv/), which fetches the right Python for
+you:
+
+```sh
+uv tool install git+https://github.com/gyetisken/drydock
+```
+
+Or from a checkout, for development:
+
+```sh
+git clone https://github.com/gyetisken/drydock
+cd drydock
+uv sync
+uv run drydock --help
+```
+
+To upgrade:
+
+```sh
+uv tool upgrade drydock
+```
+
+### Install what it drives
+
+```sh
+npm install -g @anthropic-ai/claude-code    # the agent itself
+brew install gh                             # optional, for pushing branches
+```
+
+---
+
+## First run
+
+Before anything else:
+
+```sh
+drydock doctor
+```
+
+It checks everything drydock needs from the machine and says what to type
+for anything missing:
+
+```
+what drydock needs from this machine
+
+  ok    Python               3.13
+  ok    git                  git version 2.50.1
+  ok    Claude Code          2.1.237 (Claude Code)
+  ok    Claude Code flags    every flag drydock passes was accepted
+  ok    Claude sign-in       your name · max plan
+  ok    Filesystem boundary  macOS seatbelt, proven before each run
+  ok    Local data           /Users/you/.drydock
+  ok    GitHub CLI           ✓ Logged in to github.com account you
+
+drydock can run a job here.
+```
+
+It exits non-zero when something required is missing, so it works as the
+first line of a setup script. Lines marked `note` are optional things
+drydock cannot do yet — a missing GitHub CLI means no pushing, and
+everything local still works.
+
+Then point it at a project:
+
+```sh
+drydock do --repo ~/code/my-project "the invoice total rounds wrong, fix it"
+```
+
+---
+
+## Signing in
+
+### Claude
+
+Drydock has no credential of its own. It starts the `claude` binary on
+your PATH, and the work is billed to whatever subscription that is signed
+in to.
+
+If `drydock doctor` says you are not signed in:
+
+```sh
+claude
+```
+
+and follow the browser login. That is Claude Code's own OAuth flow;
+drydock is not part of it. There is no API-key mode and no key to paste.
+
+Drydock never reads, copies or stores a token. The sign-in check reads one
+thing: the display name and plan from `~/.claude.json`, the account record
+Claude Code keeps beside its settings. The token file is not opened.
+
+### GitHub
+
+Optional, and only for publishing. Running, checking and accepting onto
+your own branch all work with no GitHub login at all.
+
+```sh
+gh auth login
+```
+
+Drydock asks `gh` to act on your behalf and never handles a token itself.
+No personal access token is stored in drydock or in this repository.
+
+---
+
+## The command line
+
+```sh
+drydock doctor                              # can this machine run it
+drydock do --repo <path> "<what to do>"     # read, decide, do, check
+drydock show --run <id>                     # everything a finished run left
+drydock accept --run <id>                   # merge the run's branch
+drydock discard --run <id>                  # delete the run's branch
+drydock app                                 # open the Office
+drydock skills                              # what skills are installed
+```
+
+Useful flags on `do`:
+
+| Flag | What it does |
+|---|---|
+| `--profile fast\|balanced\|deep` | How much the agent may spend. Default `fast` |
+| `--minutes N` | End the run after this long, whatever it is doing |
+| `--skill NAME` | Hand the agent a skill (see `drydock skills`) |
+| `--model NAME` | Override the model. Defaults to `opus` |
+
+---
+
+## The Office
+
+A local web interface over the same thing:
+
+```sh
+drydock app              # or: drydock app --port 8899
+```
+
+It runs on your machine only and is not exposed to the network.
+
+The Office shows a run as it happens, keeps a history of past runs, and
+gives you the same review and delivery actions as the command line.
+
+It is a **localhost web application, not a packaged desktop app**. There
+is no `.app` bundle to install, closing the browser does not stop the
+server, and there are no automatic updates. Stop it with Ctrl-C in the
+terminal that started it.
+
+The Office holds whatever code it started with. If you upgrade drydock
+while it is running, restart it; the page says when what it is running is
+older than what is on disk.
+
+---
+
+## Reviewing, accepting and discarding
+
+A finished run leaves a block like this:
+
+```
+run 20261201-104709
+  task      the invoice total rounds wrong, fix it
+  project   /Users/you/code/my-project
+  work      on drydock/20261201-104709, not on main yet
+  items     1 done of 1 item(s)
+  files     till.py, tests/test_till.py
+  checks    build, tests passed
+  evidence  4 check passed, 1 not verified
+  boundary  seatbelt: a file outside the project was refused and the
+            project was readable, both measured just now
+
+  next
+    git -C /Users/you/code/my-project diff main...drydock/20261201-104709
+      read the change
+    drydock accept --run 20261201-104709     put it on main
+    drydock discard --run 20261201-104709    throw the branch away
+    drydock show --run 20261201-104709       print this again
+```
+
+Below it, the evidence ledger names every requirement and who checked it.
+
+In the Office, **open this job** on any past run shows the same thing: what
+changed, the checks, the boundary proof, the ledger split into what was
+measured and what is on the agent's word, and the `git diff` that reads
+the whole change.
+
+### What accept and discard do to git
+
+| | Git effect |
+|---|---|
+| **accept** | `merge --no-ff` of the run's branch onto the branch it came from. The run's branch is **not** deleted. No history is rewritten. Nothing is pushed |
+| **discard** | Deletes the run's branch. Your branch is untouched |
+
+Both refuse until confirmed — `--yes` on the command line, a second press
+in the Office. `accept` also refuses while your working tree is dirty,
+rather than merging on top of uncommitted work. Neither one pushes, opens
+a pull request, or touches a remote.
+
+---
+
+## How a run actually works
+
+A run is **one Claude Code session that owns the whole task**. It reads
+the repository, decides what the change is, makes it, and checks its own
+work as it goes. There is no survey pass, no planner, no decomposition
+into items and no second agent — nothing asks a model anything before the
+work starts.
+
+When the session stops, drydock reads what is actually in the repository.
+If a check refuses, the specific output goes back to **the same session**,
+resumed with its context, for a bounded correction. If a check still
+refuses after that, the work is reverted and the reason names the check.
+
+Work is reverted only when a code check refuses it. A missing report is
+not a refusal, a used-up turn budget is not a refusal, and an opinion is
+not a refusal.
+
+### FAST, BALANCED and DEEP
+
+The profile decides **what the agent may spend**, not how the work is
+reached. All three run the same single-agent lifecycle.
+
+| Profile | Turns | Minutes | Corrections |
+|---|---|---|---|
+| `fast` (default) | fewest | fewest | 1 |
+| `balanced` | more | more | 1 |
+| `deep` | most | most | most |
+
+**DEEP's current limitation:** it is a larger allowance and nothing more.
+It does not add reviewers, a second opinion, a planning pass or any
+different checking. If you were expecting "deep" to mean a structurally
+more careful run, it does not yet. A `deep` run and a `fast` run differ
+only in how long the same agent may keep going.
+
+Some kinds of work raise the profile on their own — a migration, a change
+to authorization, anything touching money or deleting data. The raise is
+printed with its reason. It only ever raises.
+
+### The legacy planner
+
+`DRYDOCK_PLANNED=1` restores what drydock was before the single-agent
+rewrite: a survey pass, a planner, and nine stations.
+Four of them can refuse, and two of those are code.
+It is kept because a path that worked for months should not be deleted on
+the strength of the runs that replaced it. It is not the default, and is
+not where new work goes.
+
+<details>
+<summary>The nine stations</summary>
 
 | Station | What it does | Can refuse |
 |---|---|---|
@@ -253,151 +357,175 @@ deleted on the strength of the runs that replaced it.
 What replaced them is in `src/drydock/lifecycle.py`, which begins with the
 run that caused it.
 
-## Two things it does that other tools do not
+</details>
 
-**It reverts.** A change that fails verification is undone before the next
-one starts, so the repository is never left in a state nobody checked. Other
-agents report the failure and leave the files where they are.
+---
 
-**It detects a weakened test.** Not "it reviews the diff" — it counts. If an
-item removes a test, adds a `skip`, or turns an assertion into a tautology,
-that is matched in the diff and the item goes back, whatever the suite says.
+## What gets checked
 
-## How much it spends before it starts
+| Check | What it reads | Can revert |
+|---|---|---|
+| **Verifier** | Builds the project, runs the suite, compares the test count to before the run | ✓ |
+| **Inspector** | Reads the diff for removed, skipped or weakened tests, committed secrets, and files whose bytes do not match their extension | ✓ |
+| **Evidence Ledger** | Runs the tests the agent named, and marks each requirement `check passed`, `self-reported` or `not verified` | reports |
+| **Critic** | Renders a finished page in a headless browser and looks at it, at phone and desktop width | reports |
 
-Nothing. There is no reading stage, no planning call and no classifier: the
-first model request a run makes is the agent starting the work.
+Only the first two can revert work. The ledger does not judge — it records
+who checked what, so that "the agent said so" never reads as "it was
+verified".
 
-What is decided beforehand is what the run may spend, and that is read off
-a profile and the sentence. A sentence naming a migration, authentication,
-money or a dropped table has a floor under it and is raised to `deep`
-whatever was asked for, because a short sentence about a dangerous thing
-reads exactly like a short sentence. Raising it buys more correction and a
-longer clock - not a different program.
+The Critic exists because a page can pass every test and still be wrong.
+It has caught an hours table that rendered seven day names and no times:
+the markup was correct, the times were near-black on a black ground, and
+no test can see that.
 
-## Two that took measuring
+---
 
-**The Critic is given the whole page**, at two widths, not the window the
-page opened in. A hero set to `100svh` used to fill both pictures, so every
-page was judged by its top. Colour is resolved by the browser rather than
-parsed, so `oklch()` is measured rather than guessed at — and a colour that
-cannot be resolved is reported as unmeasured, because a ratio computed from
-a colour nobody read is worse than no ratio.
+## The security boundary
 
-**A refused item is thrown away**, which is what makes the rollback
-affordable — but the tree is written into the object database first, so
-`git show` reads it back afterwards. A site that worked, with sixteen
-passing tests, was once discarded and gone because nothing had been staged.
+A worker runs under Claude Code's own operating-system sandbox: its home
+directory is closed for reading, writes are confined to the project, and a
+hook refuses any file tool pointed outside it.
 
-## What a finished run leaves behind
+**On macOS, drydock proves the boundary rather than trusting the setting.**
+Before any worker starts, it writes a file in your home directory outside
+the project, runs the same sandbox profile a worker runs under, and tries
+to read that file with `/bin/cat`. The read must fail and the project must
+stay readable — a profile that denies everything is a broken build, not a
+boundary. What was measured is printed with the run and kept on its
+record. A boundary that is measurably absent stops the run.
 
-A branch — `drydock/<run id>` — with one commit per item, and nothing on
-your own branch until you accept it. `drydock accept` merges it locally;
-`drydock discard` deletes the branch; `drydock show` prints where the work
-is, asked of git rather than read off the record, so a branch you merged
-yourself is never reported as still waiting.
+Four limits worth knowing before you point this at anything sensitive:
 
-Nothing is pushed anywhere unless you ask. A push is the one thing drydock
-cannot undo for you, so opening a pull request is a button at the end of a
-run and a setting that starts off. When you do ask, its body is the
-evidence rather than a summary:
+- **The proof is of the kernel, not of Claude Code's parser.** A sandbox
+  block Claude Code does not recognise is ignored without an error, and
+  nothing it reports says whether the sandbox took. What the proof removes
+  is the other half: a machine where the mechanism does not work at all.
+- **It cannot be proven on Linux.** The boundary there is Claude Code's
+  bubblewrap, and nothing outside Claude Code can test it. Drydock reports
+  `not proven` rather than implying it holds. `DRYDOCK_BOUNDARY=strict`
+  refuses to run where it cannot be proven.
+- **Outside your home directory is readable.** `/etc`, `/usr`, `/tmp` and
+  mounted volumes are not closed; closing them stops every process from
+  starting.
+- **The network is open unless you close it.** `DRYDOCK_NETJAIL=1` wraps
+  the whole worker process and closes the network except for package
+  registries and the Anthropic API. macOS only, off by default, and it
+  raises rather than running unconfined if it cannot be built.
 
-- the test count before any of this, and now
-- the commit, and what changed in it
-- what each gate said about it, and what the evidence ledger made of
-  every requirement the agent claimed
-- what the agent noticed and deliberately left alone
+---
 
-The diff is the description of the change. The body is the part a reviewer
-cannot get from the diff.
+## Where things are kept
 
-## Running it
+`DRYDOCK_HOME`, default `~/.drydock`, holds run records, previews and
+drydock's own settings. Nothing is written inside your project except the
+run's own branch.
 
-Needs Python 3.13, [uv](https://docs.astral.sh/uv/), and the
-[Claude Code CLI](https://claude.com/claude-code) signed in. `gh` as well, if
-you want pull requests opened.
+```sh
+DRYDOCK_HOME=~/.drydock-work drydock do --repo ... "..."
+```
 
-```bash
+| Variable | What it does |
+|---|---|
+| `DRYDOCK_HOME` | Where run records and settings live. Default `~/.drydock` |
+| `DRYDOCK_SKILLS` | Use your own skills directory instead of the four that ship |
+| `DRYDOCK_BOUNDARY=strict` | Refuse to run where the boundary cannot be proven |
+| `DRYDOCK_NETJAIL=1` | Close the network around the worker (macOS only) |
+| `DRYDOCK_PLANNED=1` | Restore the legacy planner |
+| `DRYDOCK_SHOW_COST=1` | Print dollar figures, which are otherwise kept out |
+
+---
+
+## Known limitations
+
+Honest about which is which:
+
+**Verified working** — macOS on Apple silicon: install from a wheel into a
+clean environment, the CLI run from an unrelated directory, the Office
+with its assets, a task from one sentence through to a merge, and the
+boundary proof.
+
+**Implemented but not independently tested** — Linux. The code paths exist
+and the boundary reports itself as unproven there, but no run has been
+made on a Linux machine. Intel macs are untested.
+
+**Not implemented** — Windows. No packaged desktop application; the Office
+is a localhost web app. No automatic updates. No published package on PyPI
+or Homebrew, so installation is from git.
+
+Other things to know:
+
+- **Drydock cannot promise the agent did the right thing.** It can promise
+  the build passes, the suite passes, the test count did not drop, and no
+  test was weakened. Whether the change is what you meant is what the diff
+  and the ledger are for.
+- **One repository at a time.** There is no multi-repository run.
+- **No licence yet.** Nothing in this repository grants permission to use
+  it. That is a thing to settle before relying on it.
+
+---
+
+## Troubleshooting
+
+**`drydock: command not found`**
+`uv tool install` puts it in `~/.local/bin`. Add that to your PATH, or run
+it as `uv run drydock` from a checkout.
+
+**`the claude command is not on PATH`**
+`npm install -g @anthropic-ai/claude-code`, then `drydock doctor` again.
+
+**`not signed in`**
+Run `claude` and follow the browser login. Drydock uses that session; it
+has no login of its own.
+
+**A run fails immediately with a flag error**
+Your Claude Code is older than the flags drydock passes.
+`npm install -g @anthropic-ai/claude-code@latest`, then `drydock doctor`.
+
+**`there is no ordinary branch to deliver onto here`**
+Every branch in the repository is one drydock made. Check out the branch
+you want the work on and try again.
+
+**`<project> has uncommitted changes`**
+`accept` refuses to merge on top of uncommitted work. Commit or stash
+first.
+
+**The Office shows an old version**
+It keeps the code it started with. Stop it with Ctrl-C and start it again.
+
+**The Office will not start — port in use**
+`drydock app --port 8899`.
+
+**A run stopped and left a branch behind**
+Nothing is lost. `drydock show --run <id>` prints what it did, and
+`drydock discard --run <id>` removes the branch.
+
+---
+
+## Development
+
+```sh
+git clone https://github.com/gyetisken/drydock
+cd drydock
 uv sync
-uv run drydock app          # http://127.0.0.1:8400
+
+uv run pytest -q                 # the suite: no model, no network, no cost
+uv run ruff check src tests
+uv run ruff format --check src tests
 ```
 
-Then say what you want in plain language. There are commands — `/new`,
-`/do`, `/fix`, `/ask`, `/audit`, `/migrate`, `/upgrade`, `/check` — but you
-do not have to type them. What you write is routed by reading it, with a
-regular expression rather than a model call.
+The suite is deterministic and runs without a Claude installation,
+credentials, a network or a paid call.
 
-A finished job offers the same two buttons the command line offers —
-put it on your branch, or throw the branch away — and asks twice before
-either. Opening a job from two days ago offers them too.
+Three end-to-end scripts each make one real model call, which is the point
+of them:
 
-There is a CLI that runs the same stages one at a time: `drydock --help`.
-
-## Confinement
-
-A worker is started with a `PreToolUse` hook that resolves the real path of
-every file it touches and blocks anything outside the repository it was
-given. This is not the permission list: `--allowedTools` pre-approves, it
-does not restrict, and a deny pattern broad enough to cover the parent
-directory also covers the repository. The hook was written after an Analyst,
-given an empty folder, read drydock's own source to find something to report.
-
-The shell goes through it too, which it did not at first: one command, no
-substitution or expansion, a name on a short list, and every argument
-resolved before it runs. `..` is the obvious way out and a symlink is the
-boring one.
-
-A worker also does not inherit the settings around it. Claude Code walks up
-from the working directory and loads every `CLAUDE.md` it passes — a nested
-`.git` does not stop it, which was measured rather than assumed — so a job
-about a restaurant website was being handed this repository's instructions
-to its own agent. And an API key in the shell is removed from the
-environment the worker runs in.
-
-## Skills
-
-A skill is one Markdown file with sections addressed to individual stations,
-so the planner and the engineer are handed different parts of it. They carry
-what does not come from reading the repository: `greenfield`, `web-design`,
-`migration`, `dependency-upgrade`. A section no station reads is reported at
-load rather than dropped in silence, which is how three of them turned out
-to have been going nowhere.
-
-## Tests
-
-```bash
-uv run pytest -q
+```sh
+uv run python smoke.py           # a sentence through to a merge, via the CLI
+uv run python smoke.py office    # the same thing through the Office
+uv run python smoke.py discard   # work it, then throw it away
 ```
 
-Three thousand-odd, and they are mostly about failures that looked like
-successes: a green suite whose test count could not be read, a finished item
-thrown away for want of a report, a design decision that never reached the
-engineer who writes the CSS, a resumed run that quietly dropped the skills it
-was working under.
+### Built with
 
-### End to end, once
-
-```bash
-uv run python smoke.py          # work it, accept it
-uv run python smoke.py discard  # work it, throw it away
-uv run python smoke.py office   # the same job through the application
-```
-
-Builds a repository with one failing test in it, runs `drydock do` against
-it, and then checks every claim against git and pytest rather than against
-what drydock said: the branch exists, the commit is on it, `main` is
-untouched until the accept, the previously failing test passes on the
-branch, the merge is a merge, and the suite passes on `main` afterwards.
-`office` runs the same job through the application's own endpoints - start
-it, read it back, refuse to accept it without confirming, then accept it -
-which is the half a browser would be driving. One real model call either
-way, so it is not something to run in a loop.
-
-`scenario.py` is the smaller one: a hand-written plan through one item,
-for checking a change to the loop itself.
-
-## Built with
-
-Python 3.13 · FastAPI · server-sent events · the Claude Code CLI as the
-worker · git worktrees for items that can run at the same time · headless
-Chrome for the Critic · no database.
+Python 3.13, FastAPI, Pydantic, pytest, ruff, uv, and the Claude Code CLI.
