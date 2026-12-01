@@ -22,6 +22,7 @@ from .repo import GitError, Repo
 from .run import Run, runs
 from .session import Session
 from .settings import Settings
+from .skills import builtin as skills_dir
 from .skills import load as load_skill
 from .workspace import Workspace, where_projects_go
 
@@ -46,7 +47,7 @@ def _version() -> str:
     return str(int(newest))
 
 
-SKILLS = Path("skills")
+SKILLS = skills_dir()
 workspace = Workspace().load()
 
 

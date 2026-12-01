@@ -24,6 +24,7 @@ from drydock.session import Session, _skills_named
 def installed(tmp_path, monkeypatch):
     """Two skills on disk, in the place the loader looks."""
     root = tmp_path / "skills"
+    monkeypatch.setenv("DRYDOCK_SKILLS", str(root))
     for name, engineer in (
         ("greenfield", "Tests from the first commit."),
         ("web-design", "Test the data, not the rendering."),
@@ -71,7 +72,15 @@ class TestTheSkillsComeBack:
         assert _skills_named([]) == []
 
     def test_nothing_installed_is_not_an_error(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
+        """Pointed at an empty directory rather than standing in one.
+
+        This used to `chdir` somewhere with no `skills/` folder, which
+        worked because the loader read a relative path - the bug that
+        left an installed drydock with no skills at all. The skills ship
+        inside the package now, so the only way to have none is to say
+        so.
+        """
+        monkeypatch.setenv("DRYDOCK_SKILLS", str(tmp_path / "none"))
         assert _skills_named(["greenfield"]) == []
 
 

@@ -1,12 +1,10 @@
 """The skills format is a contract with whoever writes a skill, so it is tested."""
 
-from pathlib import Path
-
 import pytest
 
-from drydock.skills import Skill, briefing, discover, load
+from drydock.skills import Skill, briefing, builtin, discover, load
 
-SKILLS = Path("skills")
+SKILLS = builtin()
 
 
 @pytest.fixture

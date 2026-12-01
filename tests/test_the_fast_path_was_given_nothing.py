@@ -44,7 +44,7 @@ from drydock import engineer, orchestrate, session, start
 from drydock.models import Item
 from drydock.policy import FAST, of
 from drydock.session import Session
-from drydock.skills import Skill, briefing, discover, load
+from drydock.skills import Skill, briefing, builtin, discover, load
 
 
 def flat(text: str) -> str:
@@ -209,7 +209,7 @@ class TestTheMergedStationReadsTheDesignSection:
 
 class TestTheEngineerIsToldAboutPictures:
     def _engineer_section(self) -> str:
-        for sk in discover(Path("skills")):
+        for sk in discover(builtin()):
             if sk.name == "web-design":
                 return flat((load(sk).sections or {})["engineer"])
         raise AssertionError("web-design is not installed")
@@ -248,7 +248,7 @@ class TestTheEngineerIsToldAboutPictures:
     def test_it_does_not_restate_the_whole_design_section(self):
         """The long reasoning stays where the directing is done. This is a
         short operational list for whoever writes the markup."""
-        for sk in discover(Path("skills")):
+        for sk in discover(builtin()):
             if sk.name == "web-design":
                 sections = load(sk).sections or {}
         assert len(sections["engineer"]) < len(sections["design"]) * 3

@@ -21,9 +21,9 @@ from pathlib import Path
 
 import pytest
 
-from drydock.skills import ASKED_FOR, SECTIONS, Skill, briefing, discover, load
+from drydock.skills import ASKED_FOR, SECTIONS, Skill, briefing, builtin, discover, load
 
-ROOT = Path("skills").resolve()
+ROOT = builtin().resolve()
 
 
 def skills() -> list[Skill]:

@@ -34,6 +34,7 @@ import pytest
 from drydock import confine, engineer, engines, outside
 from drydock.policy import of
 from drydock.route import LOOK, WEB, is_url
+from drydock.skills import builtin
 
 
 def flat(text: str) -> str:
@@ -676,7 +677,7 @@ class TestWhatTheEngineerIsTold:
     def test_the_skill_says_which_to_reach_for_without_ranking_them(self):
         from drydock.skills import discover, load
 
-        for s in discover(Path("skills")):
+        for s in discover(builtin()):
             if s.name == "web-design":
                 said = flat((load(s).sections or {})["engineer"])
         assert "two answers and they are not ranked" in said
@@ -842,7 +843,7 @@ class TestAnSvgIsADocumentRatherThanAPicture:
     def test_the_skill_still_tells_the_engineer_to_draw(self):
         from drydock.skills import discover, load
 
-        for s in discover(Path("skills")):
+        for s in discover(builtin()):
             if s.name == "web-design":
                 text = flat((load(s).sections or {})["engineer"])
         assert "**You can draw it**" in text

@@ -25,16 +25,14 @@ whole design-currency block - and the splitting is left to the rules
 that already decide it.
 """
 
-from pathlib import Path
+from drydock.skills import briefing, builtin, discover, load
 
-from drydock.skills import briefing, discover, load
-
-SKILL = Path("skills/greenfield/SKILL.md").read_text()
+SKILL = (builtin() / "greenfield/SKILL.md").read_text()
 FLAT = " ".join(SKILL.split())
 
 
 def greenfield():
-    here = Path("skills").resolve()
+    here = builtin().resolve()
     return [load(s) for s in discover(here) if s.name == "greenfield"]
 
 
@@ -111,7 +109,7 @@ class TestWhatWasWorthKeepingWasKept:
         anybody. What was not already said in web-design, not dated and
         not a statistic is now in that skill's Engineer section."""
         assert "Checked against what is current" not in FLAT
-        web = Path("skills/web-design/SKILL.md").read_text()
+        web = (builtin() / "web-design/SKILL.md").read_text()
         for kept in ("text-wrap: balance", "oklch()", "color-scheme: light dark"):
             assert kept in web, kept
 

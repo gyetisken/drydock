@@ -7,6 +7,17 @@ authors = [
     { name = "gyetisken", email = "gyetisken@gmail.com" }
 ]
 requires-python = ">=3.13"
+keywords = ["claude", "claude-code", "agent", "coding-agent", "sandbox", "verification"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS :: MacOS X",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "anthropic>=2.9.0",
     "fastapi>=0.163.1",
@@ -15,6 +26,16 @@ dependencies = [
     "pyyaml>=6.0.3",
     "uvicorn[standard]>=0.54.0",
 ]
+
+# No `license` field and no LICENSE file: choosing one is the author's
+# decision, not something a build should assume on their behalf. Until
+# there is one the usual default applies - all rights reserved - and it
+# is the thing to settle before this is published anywhere.
+
+[project.urls]
+Homepage = "https://github.com/gyetisken/drydock"
+Repository = "https://github.com/gyetisken/drydock"
+Issues = "https://github.com/gyetisken/drydock/issues"
 
 [project.scripts]
 drydock = "drydock.cli:main"

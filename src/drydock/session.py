@@ -42,6 +42,7 @@ from .run import Run, _every_record, runs
 from .settings import Settings
 from .shot import take
 from .skills import Skill, discover
+from .skills import builtin as skills_dir
 from .skills import load as load_skill
 from .stack import already_decided
 from .start import begin, desk_for
@@ -49,7 +50,7 @@ from .start import begin, desk_for
 
 def _skills_named(names: list[str]) -> list:
     """Load the installed skills with these names, as they are right now."""
-    root = Path("skills")
+    root = skills_dir()
     if not root.exists():
         return []
     installed = {s.name: s for s in discover(root)}
@@ -969,7 +970,7 @@ class Session:
                 return
         except OSError:
             return
-        root = Path("skills")
+        root = skills_dir()
         here = (
             next((s for s in discover(root) if s.name == name), None)
             if root.exists()

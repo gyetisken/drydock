@@ -32,9 +32,9 @@ path, which nothing can reach any more. It has `Edit` and `Write`.
 from pathlib import Path
 
 from drydock import engineer
-from drydock.skills import briefing, discover, load
+from drydock.skills import briefing, builtin, discover, load
 
-SKILL = Path("skills/greenfield/SKILL.md").read_text()
+SKILL = (builtin() / "greenfield/SKILL.md").read_text()
 
 
 def flat(text: str) -> str:
@@ -57,7 +57,7 @@ def verify_section() -> str:
 
 
 def guidance() -> str:
-    here = Path("skills").resolve()
+    here = builtin().resolve()
     sk = [load(s) for s in discover(here) if s.name == "greenfield"]
     assert sk, "the greenfield skill should be discoverable"
     return flat(briefing(sk, "engineer"))

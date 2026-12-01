@@ -14,6 +14,7 @@ in, the Engineer where the traps are, and the verification what counts as
 proof. A skill carries a section for each, and an agent is only handed its own.
 """
 
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -117,6 +118,24 @@ def _split_sections(body: str) -> dict[str, str]:
             )
         found[role] = content.strip()
     return found, unread
+
+
+def builtin() -> Path:
+    """Where the skills that ship with drydock are.
+
+    Resolved from this file, not from the current directory. It was
+    `Path("skills")` - a relative path - in four places, which works in
+    a checkout and nowhere else: an installed drydock run from a project
+    folder found no skills at all, and a project that happened to have
+    its own `skills/` directory had that one read instead. The same
+    mistake, and the same fix, as the run records in `run.py`.
+
+    `DRYDOCK_SKILLS` points somewhere else, which is how a person keeps
+    skills of their own and how the tests give themselves a directory
+    with known contents instead of reading the four that ship.
+    """
+    said = os.environ.get("DRYDOCK_SKILLS")
+    return Path(said) if said else Path(__file__).resolve().parent / "builtin_skills"
 
 
 def discover(root: Path) -> list[Skill]:

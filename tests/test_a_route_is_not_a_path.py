@@ -44,6 +44,7 @@ import pytest
 from drydock import confine, critic, engineer, look, orchestrate, preview, verify
 from drydock.models import Baseline, Check
 from drydock.route import LOOK, is_route, slug
+from drydock.skills import builtin
 
 
 def flat(text: str) -> str:
@@ -879,7 +880,7 @@ class TestSweepingUpAfterSeveralRoutes:
 def web_design() -> dict:
     from drydock.skills import discover, load
 
-    for s in discover(Path("skills")):
+    for s in discover(builtin()):
         if s.name == "web-design":
             return load(s).sections or {}
     raise AssertionError("web-design is not installed")

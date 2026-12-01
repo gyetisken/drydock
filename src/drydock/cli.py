@@ -22,6 +22,7 @@ from .orchestrate import execute
 from .planner import plan
 from .policy import Policy
 from .run import Run, event_printer
+from .skills import builtin as skills_dir
 from .skills import discover, load
 
 
@@ -31,7 +32,7 @@ def _wrap(text: str, indent: str = "      ") -> str:
     )
 
 
-SKILLS = Path("skills")
+SKILLS = skills_dir()
 
 
 def _chosen_skills(names: list[str] | None, chain=None) -> list:
@@ -587,6 +588,20 @@ def _cmd_app(args) -> int:
     return 0
 
 
+def _cmd_doctor(args) -> int:
+    """Everything drydock needs from this machine, before anything is spent.
+
+    Exits non-zero when something required is missing, so it can be the
+    first line of a setup script as well as something to read.
+    """
+    from . import doctor
+
+    checks = doctor.everything()
+    print("\nwhat drydock needs from this machine\n")
+    print(doctor.report(checks))
+    return 0 if doctor.ready(checks) else 1
+
+
 def _cmd_show(args) -> int:
     """A run, read back: how it ended, then what it was working from.
 
@@ -853,6 +868,9 @@ def main() -> None:
     w = sub.add_parser("show", help="print a run")
     w.add_argument("--run")
     w.set_defaults(func=_cmd_show)
+
+    k = sub.add_parser("doctor", help="check this machine can run drydock")
+    k.set_defaults(func=_cmd_doctor)
 
     args = parser.parse_args()
     if hasattr(args, "model"):
