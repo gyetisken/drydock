@@ -45,13 +45,15 @@ class TestTheBundleIsNotSandboxed:
             assert "sandbox-exec" in said
             assert "App Sandbox" in said
 
-    def test_it_does_not_ship_its_own_engine(self):
-        """Whatever drydock is installed is the one that runs, so there
-        is never a second copy to drift from the first."""
-        said = SWIFT.read_text()
-        assert "Backend.find()" in said
-        assert "pip install" not in said
+    def test_it_does_not_freeze_the_engine_into_a_binary(self):
+        """The bundle carries drydock as installed packages, not as
+        something a freezer rewrote. PyInstaller and py2app both rebuild
+        imports and data files their own way, and drydock reads its
+        skills and its static assets off disk."""
+        said = SWIFT.read_text() + BUILD.read_text()
         assert "PyInstaller" not in said
+        assert "py2app" not in said
+        assert "uv pip install" in BUILD.read_text()
 
 
 class TestTheServerGoesWhenTheAppDoes:
@@ -133,3 +135,55 @@ class TestItSaysWhatItCannotDo:
         said = SWIFT.read_text()
         assert "drydock is not installed yet" in said
         assert "uv tool install" in said
+
+
+class TestTheBundleCarriesItsOwnRuntime:
+    """What makes it something to hand to somebody rather than something
+    that only works where drydock is already installed."""
+
+    def test_it_bundles_a_python_that_can_be_moved(self):
+        """python-build-standalone, because a Homebrew or system Python
+        has its prefix compiled in and stops working the moment the
+        bundle is dragged anywhere."""
+        said = BUILD.read_text()
+        assert "uv python install 3.13" in said
+        assert "--install-dir" in said
+        assert "standalone" in said.lower()
+
+    def test_it_installs_to_a_plain_directory_and_not_a_venv(self):
+        """Measured: a virtual environment inside a bundle works until
+        the bundle moves. Its `bin/python` is an absolute symlink and its
+        console scripts carry absolute shebangs, and both break on the
+        first copy. A directory on PYTHONPATH has no path in it."""
+        said = BUILD.read_text()
+        assert "--target" in said
+        assert "uv venv" not in said
+
+    def test_nothing_in_the_bundle_is_started_through_a_shebang(self):
+        """Which is the same reason stated in the other direction: the
+        interpreter is invoked by path and handed a plain file."""
+        said = SWIFT.read_text()
+        assert "launch.py" in said
+        assert "PYTHONPATH" in said
+        assert Path("desktop/launch.py").read_text().count("#!") == 0
+
+    def test_the_bundled_runtime_is_preferred_over_an_installed_one(self):
+        """A self-contained build should not quietly run somebody's
+        checkout because it happens to be on PATH."""
+        said = SWIFT.read_text()
+        assert "Backend.bundled()?.python ?? Backend.find()" in said
+
+    def test_the_thin_build_still_exists(self):
+        """The window alone, against an installed drydock - which is what
+        you want while working on drydock itself, because it picks up the
+        checkout instead of a copy frozen at build time."""
+        said = BUILD.read_text()
+        assert "--thin" in said
+        assert "Backend.find()" in SWIFT.read_text()
+
+    def test_claude_code_is_not_bundled_and_the_reason_is_given(self):
+        """It has its own installer, its own updater and its own login. A
+        copy inside here would be a second one to sign in to."""
+        said = BUILD.read_text()
+        assert "NOT bundled" in said
+        assert "Claude Code" in said

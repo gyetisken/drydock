@@ -267,16 +267,33 @@ A macOS window around the same Office, so drydock is a thing in the Dock
 rather than a terminal you have to leave open.
 
 ```sh
-./desktop/build.sh              # -> desktop/build/Drydock.app
+./desktop/build.sh              # -> desktop/build/Drydock.app  (~110MB)
 open desktop/build/Drydock.app
 ```
 
-It needs the Xcode Command Line Tools, which also supply the git drydock
-already requires. The bundle is a wrapper and nothing more: it finds the
-`drydock` you installed, starts the Office on a free port, shows it in a
-native window, and stops the server when you quit. Upgrading drydock
-upgrades the app, because there is no second copy of the engine inside
-it.
+**It carries its own Python and its own drydock.** Nobody needs to
+install Python, uv or the drydock command line to launch it — drag the
+bundle somewhere and open it. Inside are a relocatable standalone
+CPython and drydock's packages in a plain directory on `PYTHONPATH`;
+there is no virtual environment and no console script in there, because
+both of those bake in the path they were built at and break on the first
+copy.
+
+Building it needs the Xcode Command Line Tools and uv. Neither is needed
+to run the result.
+
+```sh
+./desktop/build.sh --thin       # the window only, ~1MB, builds in seconds
+```
+
+The thin build uses whatever drydock is installed on the machine, which
+is what you want while working on drydock itself: it picks up your
+checkout instead of a copy frozen at build time.
+
+**Claude Code is not bundled.** It has its own installer, its own
+updater and its own browser login, so a copy inside the app would be a
+second one to sign in to. First-run setup detects it and says what to
+type.
 
 **It is not sandboxed, deliberately.** drydock proves its filesystem
 boundary by running `sandbox-exec` itself, and an App-Sandboxed process
@@ -288,9 +305,15 @@ launched bundle: the boundary proves there, with the same sentence.
 
 **It is signed ad-hoc, which is enough for the machine that built it and
 not enough to hand to anybody else.** A copied bundle is stopped by
-Gatekeeper. Distributing it needs an Apple Developer ID certificate and
-notarisation, and this repository has neither — so there is no download,
-and building it yourself is the only way to have it.
+Gatekeeper on a machine that did not build it. Distributing it needs an
+Apple Developer ID certificate and notarisation, and this repository has
+neither — so there is no download, and building it yourself is the only
+way to have it.
+
+What has been measured: the bundle copied out of its build directory,
+with the drydock command line uninstalled and nothing on PATH, launches,
+serves the Office, runs entirely from the Python inside it, and proves
+the filesystem boundary. What has not: a second Mac.
 
 ---
 
@@ -499,8 +522,9 @@ made on a Linux machine. Intel macs are untested.
 
 **Not implemented** — Windows. No automatic updates. No published package
 on PyPI or Homebrew, so installation is from git. No signed or notarised
-desktop build: the macOS app is real and works, but you have to build it
-yourself because this repository has no Apple Developer ID.
+desktop build: the app is self-contained and runs where it was built, but
+a copy will not open on a Mac that did not build it until it is signed
+with a Developer ID and notarised.
 
 Other things to know:
 

@@ -58,6 +58,26 @@ final class Backend {
         port = chosen
     }
 
+    /// The Python and the package directory inside this bundle, if this
+    /// is the self-contained build.
+    ///
+    /// Started as `python3.13 launch.py ...` with PYTHONPATH set, rather
+    /// than through a console script. A console script carries an
+    /// absolute shebang and a virtual environment's `bin/python` is an
+    /// absolute symlink, so either of those works where the bundle was
+    /// built and nowhere else - measured, on the first copy.
+    static func bundled() -> (python: String, lib: String, launch: String)? {
+        guard let resources = Bundle.main.resourceURL?.path else { return nil }
+        let python = "\(resources)/python/bin/python3.13"
+        let lib = "\(resources)/lib"
+        let launch = "\(resources)/launch.py"
+        let files = FileManager.default
+        guard files.isExecutableFile(atPath: python),
+              files.fileExists(atPath: lib),
+              files.fileExists(atPath: launch) else { return nil }
+        return (python, lib, launch)
+    }
+
     /// Where `drydock` is, or nil. PATH first, because somebody who
     /// installed it with uv has it there; then the two places uv and
     /// Homebrew put things, because a GUI application does not inherit
@@ -90,14 +110,26 @@ final class Backend {
 
     func start(_ binary: String) {
         let run = Process()
-        run.executableURL = URL(fileURLWithPath: binary)
         // `--quit-with` so the server ends if this app is force quit or
         // crashes, when `applicationWillTerminate` never runs. Stopping it
         // on the way out is still done below; this is the other half.
-        run.arguments = [
+        let serve = [
             "app", "--port", String(port),
             "--quit-with", String(ProcessInfo.processInfo.processIdentifier),
         ]
+        if let inside = Backend.bundled() {
+            run.executableURL = URL(fileURLWithPath: inside.python)
+            run.arguments = [inside.launch] + serve
+            var env = ProcessInfo.processInfo.environment
+            env["PYTHONPATH"] = inside.lib
+            // Nothing in the bundle should be shadowed by whatever the
+            // person has in their own environment.
+            env.removeValue(forKey: "PYTHONHOME")
+            run.environment = env
+        } else {
+            run.executableURL = URL(fileURLWithPath: binary)
+            run.arguments = serve
+        }
         // Its own session, so a crash here does not leave a server with
         // nothing in front of it.
         run.standardOutput = FileHandle.nullDevice
@@ -152,7 +184,11 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        guard let binary = Backend.find() else {
+        // The bundled runtime first: a self-contained build should not
+        // quietly use somebody's checkout because it happens to be on
+        // PATH, and a thin build has nothing of its own to use.
+        let binary = Backend.bundled()?.python ?? Backend.find()
+        guard let binary else {
             show(missing: nil)
             return
         }
