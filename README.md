@@ -25,6 +25,7 @@ is the platform it is verified on. Expect behaviour to move.
 - [Why you would use it](#why-you-would-use-it)
 - [Install](#install)
 - [First run](#first-run)
+- [The desktop app](#the-desktop-app)
 - [Signing in](#signing-in)
 - [The command line](#the-command-line)
 - [The Office](#the-office)
@@ -128,14 +129,25 @@ brew install gh                             # optional, for pushing branches
 
 ## First run
 
-Before anything else:
+```sh
+drydock setup
+```
+
+It walks through everything drydock needs from this machine: what is
+missing and the line to paste for it, then Claude Code's own login if you
+are not signed in, then GitHub if you want it, then which project to open
+on. It installs nothing itself — the install lines are one copy-paste
+each — and it remembers that you have been through it, so it is asked
+once.
+
+The Office asks the same questions on its first launch, reading the same
+answers, so it does not matter which one you start with.
+
+To see the checks without the walk:
 
 ```sh
 drydock doctor
 ```
-
-It checks everything drydock needs from the machine and says what to type
-for anything missing:
 
 ```
 what drydock needs from this machine
@@ -152,10 +164,11 @@ what drydock needs from this machine
 drydock can run a job here.
 ```
 
-It exits non-zero when something required is missing, so it works as the
-first line of a setup script. Lines marked `note` are optional things
+Both exit non-zero when something required is missing, so either works as
+the first line of a setup script. Lines marked `note` are optional things
 drydock cannot do yet — a missing GitHub CLI means no pushing, and
-everything local still works.
+everything local still works. `DRYDOCK_SKIP_SETUP=1` turns the prompt off
+entirely.
 
 Then point it at a project:
 
@@ -203,6 +216,7 @@ No personal access token is stored in drydock or in this repository.
 ## The command line
 
 ```sh
+drydock setup                               # first-time setup, step by step
 drydock doctor                              # can this machine run it
 drydock do --repo <path> "<what to do>"     # read, decide, do, check
 drydock show --run <id>                     # everything a finished run left
@@ -244,6 +258,39 @@ terminal that started it.
 The Office holds whatever code it started with. If you upgrade drydock
 while it is running, restart it; the page says when what it is running is
 older than what is on disk.
+
+---
+
+## The desktop app
+
+A macOS window around the same Office, so drydock is a thing in the Dock
+rather than a terminal you have to leave open.
+
+```sh
+./desktop/build.sh              # -> desktop/build/Drydock.app
+open desktop/build/Drydock.app
+```
+
+It needs the Xcode Command Line Tools, which also supply the git drydock
+already requires. The bundle is a wrapper and nothing more: it finds the
+`drydock` you installed, starts the Office on a free port, shows it in a
+native window, and stops the server when you quit. Upgrading drydock
+upgrades the app, because there is no second copy of the engine inside
+it.
+
+**It is not sandboxed, deliberately.** drydock proves its filesystem
+boundary by running `sandbox-exec` itself, and an App-Sandboxed process
+cannot — the boundary would be lost silently. It also has to read
+whichever repository you point it at. So the bundle carries no App
+Sandbox entitlement and runs with your permissions, exactly as the
+command line does. Verified by running `drydock doctor` from inside the
+launched bundle: the boundary proves there, with the same sentence.
+
+**It is signed ad-hoc, which is enough for the machine that built it and
+not enough to hand to anybody else.** A copied bundle is stopped by
+Gatekeeper. Distributing it needs an Apple Developer ID certificate and
+notarisation, and this repository has neither — so there is no download,
+and building it yourself is the only way to have it.
 
 ---
 
@@ -433,6 +480,7 @@ DRYDOCK_HOME=~/.drydock-work drydock do --repo ... "..."
 | `DRYDOCK_NETJAIL=1` | Close the network around the worker (macOS only) |
 | `DRYDOCK_PLANNED=1` | Restore the legacy planner |
 | `DRYDOCK_SHOW_COST=1` | Print dollar figures, which are otherwise kept out |
+| `DRYDOCK_SKIP_SETUP=1` | Never prompt for first-time setup |
 
 ---
 
@@ -449,9 +497,10 @@ boundary proof.
 and the boundary reports itself as unproven there, but no run has been
 made on a Linux machine. Intel macs are untested.
 
-**Not implemented** — Windows. No packaged desktop application; the Office
-is a localhost web app. No automatic updates. No published package on PyPI
-or Homebrew, so installation is from git.
+**Not implemented** — Windows. No automatic updates. No published package
+on PyPI or Homebrew, so installation is from git. No signed or notarised
+desktop build: the macOS app is real and works, but you have to build it
+yourself because this repository has no Apple Developer ID.
 
 Other things to know:
 
@@ -489,6 +538,15 @@ you want the work on and try again.
 **`<project> has uncommitted changes`**
 `accept` refuses to merge on top of uncommitted work. Commit or stash
 first.
+
+**The desktop app says drydock is not installed**
+It looks in `~/.local/bin`, Homebrew's bin, and then your login shell's
+PATH. If `uv tool install` put it somewhere else, either add that to your
+PATH or symlink it into `~/.local/bin`.
+
+**The desktop app opens and nothing loads**
+Run `drydock doctor` in a terminal — the window is a wrapper and the
+answer is the same as it would be on the command line.
 
 **The Office shows an old version**
 It keeps the code it started with. Stop it with Ctrl-C and start it again.
