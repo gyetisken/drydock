@@ -6,8 +6,11 @@ Engineer then read the same five files again. `start.begin` - one worker
 that reads, decides and plans in one call - has been the application's
 default since before that run, and the command line never called it.
 
-So `fast` on the command line now takes the path the application
-already took. `balanced` and `deep` still survey.
+So the command line now takes the path the application already took -
+on every profile, not only `fast`. The gate is `solo.wanted()`, which
+is false only when `DRYDOCK_PLANNED=1` asks for the survey back, so
+`balanced` and `deep` differ from `fast` in what the one agent may
+spend and not in how the work is reached.
 
 Deterministic: source, resolution and one assembled command. No model.
 """
@@ -27,10 +30,8 @@ CLI = Path("src/drydock/cli.py").read_text()
 class TestFastReadsAndPlansInOneCall:
     def test_fast_takes_the_one_call_path(self):
         source = inspect.getsource(cli._cmd_survey)
-        assert "if policy.profile == FAST" in source
-        assert source.index("if policy.profile == FAST") < source.index(
-            'print("\\nsurveying")'
-        )
+        assert "if solo.wanted():" in source
+        assert source.index("if solo.wanted():") < source.index('print("\\nsurveying")')
 
     def test_it_calls_the_application_s_own_worker(self):
         """Not a new station. `start.begin` already existed and was
@@ -79,7 +80,7 @@ class TestBalancedAndDeepAreUntouched:
 
     def test_the_fast_branch_returns_rather_than_falling_through(self):
         source = inspect.getsource(cli._cmd_survey)
-        branch = source[source.index("if policy.profile == FAST") :]
+        branch = source[source.index("if solo.wanted():") :]
         assert branch.splitlines()[1].strip().startswith("return ")
 
     def test_the_planner_command_is_unchanged_for_them(self):
@@ -127,9 +128,7 @@ class TestNothingProtectiveWasTraded:
         """A task that names a migration, money, authorization or data
         removal is raised out of fast before a worker is started."""
         source = inspect.getsource(cli._cmd_survey)
-        assert source.index("_decide_profile(run") < source.index(
-            "if policy.profile == FAST"
-        )
+        assert source.index("_decide_profile(run") < source.index("if solo.wanted():")
 
     def test_the_gates_are_not_in_the_one_call(self):
         """`start.py` says it: the thing that writes the code must not be

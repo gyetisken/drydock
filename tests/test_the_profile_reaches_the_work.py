@@ -2,10 +2,15 @@
 
 Measured on run 20261124-142030, which was asked for `fast`: the CLI
 never passed a policy to `execute`, `execute` fell back to `of(None)`,
-and `of(None)` is `balanced`. So the reviewer read the diff - which
-`balanced` does and `fast` does not - and two of the run's five workers
+and `of(None)` was `balanced`. So the reviewer read the diff - which
+`balanced` did and `fast` did not - and two of the run's five workers
 existed because of a flag nobody had set. The record said nothing either
 way, because it held no profile at all.
+
+`of(None)` is `fast` now, which closes that particular hole and opens
+the mirror of it: a fallback reached by accident is cheaper than what
+somebody expected rather than dearer. So the fallback is still pinned
+here, just to the other value.
 
 These are deterministic: source and resolution only, no CLI, no model.
 """
@@ -41,7 +46,7 @@ class TestTheCliResolvesItTheWayTheAppDoes:
     def test_the_fallback_still_exists_for_a_caller_that_names_none(self):
         source = inspect.getsource(orchestrate.execute)
         assert "policy = policy or of(None)" in source
-        assert of(None).profile == BALANCED
+        assert of(None).profile == FAST
 
 
 class TestTheRiskFloorStillWins:

@@ -35,12 +35,24 @@ class Settings:
 
     # How much ceremony a job gets unless it says otherwise.
     #
-    # `balanced` is what this program did before there were profiles, and
-    # it stays the default: somebody who has not chosen gets what they
-    # already had. `fast` is for small, low-risk work somebody is waiting
-    # on; `deep` for work where being wrong is expensive. No profile can
-    # switch off the inspector, the confinement or the revert.
-    profile: str = "balanced"
+    # `fast` is the default. It was `balanced` while the two profiles
+    # meant two architectures and the cautious answer was the one that
+    # planned first. They are one architecture now - every profile hands
+    # the task to a single agent - so the profile only decides what that
+    # agent may spend, and the one somebody is waiting on should not pay
+    # for a planning call nobody asked for. `deep` is for work where
+    # being wrong is expensive. No profile can switch off the inspector,
+    # the confinement or the revert.
+    profile: str = "fast"
+
+    # The model a station uses when the command line did not name one.
+    #
+    # It is here rather than in argparse because `--model` is on four
+    # subcommands and was missing a default on three of them: `drydock
+    # do` with no flags passed None the whole way down to
+    # `subprocess.Popen`, which refuses a None in its argument list and
+    # takes the run down with a TypeError before a word of work is done.
+    model: str = "opus"
 
     @classmethod
     def load(cls) -> "Settings":

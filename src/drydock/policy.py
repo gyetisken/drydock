@@ -184,8 +184,15 @@ PROFILES = {
 
 
 def of(profile: str | None) -> Policy:
-    """The policy for a named profile, or the default for anything else."""
-    return PROFILES.get((profile or "").strip().lower(), PROFILES[BALANCED])
+    """The policy for a named profile, or `fast` for anything else.
+
+    The fallback is reached by more than a typo: the office sends an
+    empty string when nobody picked, and a settings file written before
+    profiles existed has no profile in it at all. All three of those
+    mean "nobody chose", and what somebody who has not chosen gets is
+    the profile named in `Settings`, which is this one.
+    """
+    return PROFILES.get((profile or "").strip().lower(), PROFILES[FAST])
 
 
 # Work that is not allowed to be done cheaply, however it was asked for.

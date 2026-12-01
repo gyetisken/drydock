@@ -118,8 +118,8 @@ class TestTheThreeDepthsExist:
         assert "not started.needs_a_plan" in block
         assert "len(started.plan.items) <= 1" in block
 
-    def test_deep_is_the_default_when_nothing_says_otherwise(self):
-        assert of("").profile == BALANCED
+    def test_an_unnamed_profile_is_fast(self):
+        assert of("").profile == FAST
         assert PROFILES[DEEP].attempts > PROFILES[BALANCED].attempts
         assert PROFILES[DEEP].turns > PROFILES[BALANCED].turns
         assert PROFILES[DEEP].minutes > PROFILES[BALANCED].minutes

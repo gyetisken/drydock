@@ -647,7 +647,9 @@ class StartJob(BaseModel):
 
     model: str = "opus"
     # How much ceremony this job gets: fast, balanced or deep. Empty means
-    # whatever this person has set, which starts as balanced.
+    # whatever this person has set, which starts as fast. Every one of the
+    # three hands the task to a single agent; they differ in what it may
+    # spend, not in how the work is reached.
     profile: str = ""
     # How long this run may take, in minutes. Zero, the default, is no
     # deadline. When it is set the run ends at that point whatever it is

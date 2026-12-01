@@ -20,7 +20,7 @@ from .detect import detect, installed, is_empty
 from .engines import stop_workers
 from .orchestrate import execute
 from .planner import plan
-from .policy import FAST, Policy
+from .policy import Policy
 from .run import Run, event_printer
 from .skills import discover, load
 
@@ -215,7 +215,7 @@ def _cmd_survey(args) -> int:
         print("  the suite is not green; nothing after this can be called a regression")
     run.save()
 
-    if policy.profile == FAST:
+    if solo.wanted():
         return _read_and_plan_in_one(run, repo, chain, skills, policy, args)
 
     print("\nsurveying")
@@ -855,6 +855,10 @@ def main() -> None:
     w.set_defaults(func=_cmd_show)
 
     args = parser.parse_args()
+    if hasattr(args, "model"):
+        from .settings import Settings
+
+        args.model = args.model or Settings.load().model
     try:
         raise SystemExit(args.func(args))
     except Fault as fault:

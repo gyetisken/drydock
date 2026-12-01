@@ -135,13 +135,15 @@ class TestOneCommandReusesTheOthers:
 
 
 class TestItSaysWhichPathItIsTaking:
-    """One agent is what `fast` does. Anything else plans first, and
-    `do` says which it was before the work starts.
+    """One agent is what every profile does, and `do` says so before the
+    work starts.
 
-    The accident this guards has not changed, only its direction: the
-    stored default is `balanced`, so somebody typing `drydock do` and
-    expecting one agent gets a planning call - and used to get it with
-    nothing said.
+    The accident this guards has reversed twice. It was a `fast` run
+    quietly getting a planning call because the stored default was
+    `balanced`. Now one agent is the only path and `DRYDOCK_PLANNED=1`
+    is the way back, so the accident worth catching is the opposite one:
+    somebody who asked for the survey and did not get it, or a line that
+    still describes the work as planned when it was not.
     """
 
     def test_it_says_when_the_risk_floor_raised_it(self, project, monkeypatch, capsys):

@@ -42,9 +42,14 @@ class TestTheDefaultDidNotMove:
         assert it.build_as_well is True
 
     def test_an_unknown_name_is_the_default(self):
-        assert of("enthusiastic").profile == BALANCED
-        assert of(None).profile == BALANCED
-        assert of("").profile == BALANCED
+        """All three spellings of "nobody chose" land on the same profile,
+        and that profile is the one `Settings` names."""
+        from drydock.settings import Settings
+
+        assert of("enthusiastic").profile == FAST
+        assert of(None).profile == FAST
+        assert of("").profile == FAST
+        assert Settings().profile == FAST
 
     def test_the_name_is_read_loosely(self):
         assert of("  FAST  ").profile == FAST
@@ -217,16 +222,18 @@ class TestNothingMovedWhenThePolicyArrived:
         assert it.attempts == 2
         assert it.revivals == 2
 
-    def test_the_orchestrator_defaults_to_balanced(self):
+    def test_the_orchestrator_defaults_to_the_settings_profile(self):
         """execute() is called without a policy from several places, and
-        every one of them used to get the behaviour balanced describes."""
+        every one of them gets whatever `of(None)` resolves to. That used
+        to be balanced; it is fast, and this is the line that would catch
+        the two drifting apart."""
         import inspect
 
         from drydock import orchestrate
 
         source = inspect.getsource(orchestrate.execute)
         assert "policy or of(None)" in source
-        assert of(None).profile == BALANCED
+        assert of(None).profile == FAST
 
 
 class TestChoosingAProfile:
@@ -273,11 +280,11 @@ class TestChoosingAProfile:
         workspace.Workspace().start(tmp_path, "t", [], 0.0)
         assert seen["policy"].profile == DEEP
 
-    def test_the_setting_starts_as_the_old_behaviour(self, tmp_path, monkeypatch):
+    def test_the_setting_starts_as_fast(self, tmp_path, monkeypatch):
         from drydock.settings import Settings
 
         monkeypatch.setenv("DRYDOCK_HOME", str(tmp_path / "never-written"))
-        assert Settings.load().profile == BALANCED
+        assert Settings.load().profile == FAST
 
     def test_the_setting_survives_being_closed(self, tmp_path, monkeypatch):
         from drydock.settings import Settings
