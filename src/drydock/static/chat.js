@@ -1760,6 +1760,48 @@ async function replay(id, into) {
   }
   const landed = r.results.filter(x => x.outcome === "done").length;
   const o = r.outcome || {};
+
+  // What was measured, and what was only said. The command line printed
+  // all three of these and this view printed none of them, so a job read
+  // back here showed what changed and never showed whether anybody had
+  // checked it. The tally alone - "10 check passed, 3 not verified" - is
+  // the half that cannot be acted on: which three, and on whose word, is
+  // the reason the ledger exists.
+  const ledger = r.results.flatMap(x => x.evidence || []);
+  if ((o.checks && o.checks.length) || o.boundary || ledger.length) {
+    const checks = (o.checks || []).map(c =>
+      `<div class="finding ${c.passed ? "ok" : "no"}">
+         <b>${c.passed ? "passed" : "failed"}</b>
+         <span>${esc(c.name)}</span></div>`).join("");
+    // Measured and taken on trust are kept apart. Collapsing them into one
+    // list is exactly the thing the ledger is for.
+    const mark = { "check passed": "ok", "check failed": "no",
+                   "self-reported": "seen", "not verified": "flat" };
+    const row = (l) =>
+      `<div class="finding ${mark[l.status] || "flat"}">
+         <b>${esc(l.status)}</b>
+         <span>${esc(String(l.requirement).slice(0, 200))}${l.pointer
+           ? `<br><i>${esc(String(l.pointer).slice(0, 300))}</i>` : ""}</span>
+       </div>`;
+    const measured = ledger.filter(l => l.status === "check passed"
+                                     || l.status === "check failed");
+    const taken = ledger.filter(l => l.status !== "check passed"
+                                  && l.status !== "check failed");
+    put(`<div class="body">
+      ${checks ? `<div class="findings">${checks}</div>` : ""}
+      ${o.boundary ? `<p class="why">${esc(o.boundary)}</p>` : ""}
+      ${ledger.length ? `<div class="card"><h4>What was asked, and who checked it</h4>
+        ${measured.length ? `<div class="findings">${measured.map(row).join("")}</div>` : ""}
+        ${taken.length ? `<h4>On the engineer's word</h4>
+          <div class="findings">${taken.map(row).join("")}</div>
+          <p class="hint">Nothing below this line was measured. It is what the
+          engineer said about its own work, kept separate so it reads as a
+          claim rather than a result.</p>` : ""}
+        </div>` : ""}
+      ${o.branch && o.onto ? `<p class="hint">Read the whole change:
+        <code>git -C ${esc(r.repo)} diff ${esc(o.onto)}...${esc(o.branch)}</code></p>` : ""}
+      </div>`);
+  }
   const last = put(`<div class="body"><p><b>${landed} of ${r.items.length} items
     landed.</b></p>
     <p class="why">Every item that landed is its own commit on the branch

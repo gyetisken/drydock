@@ -14,10 +14,12 @@ has to keep working.
 """
 
 import subprocess
+from dataclasses import dataclass
 
 import pytest
 
 from drydock import deliver
+from drydock.repo import Repo
 from drydock.run import Run
 
 
@@ -468,3 +470,109 @@ class TestTheCommands:
 
         assert cli._cmd_accept(self._args()) == 1
         assert "uncommitted changes" in capsys.readouterr().out
+
+
+# --- a branch this program did not name --------------------------------
+#
+# Delivery was only ever pointed at `drydock/<id>`, and that name is what
+# kept `_default_branch` off it: branches starting with `drydock/` are
+# skipped, so the checked-out work branch was never offered as its own
+# target. Pointed at a branch called anything else - a person's own, or
+# one handed over as a fixture - the checkout answered with the work
+# branch, `onto` came back equal to `branch`, and `standing` read that as
+# the work being home and said `accepted`. Measured on a real repository,
+# before the fix:
+#
+#     DURUM    accepted | fix/waiters-hang... -> fix/waiters-hang...
+#              fix/waiters-hang... already has everything on fix/waiters-hang...
+#     KABUL    ok = False, this run's work is already on fix/waiters-hang...
+#
+# Nothing had been merged. The top of deliver.py says the one thing this
+# program must never get wrong is saying work is on somebody's branch
+# when it is not, and this was it.
+
+
+@dataclass
+class _Delivering:
+    """Everything `deliver` reads, and nothing else.
+
+    `Run.branch` is a read-only property returning `drydock/<id>`, so a
+    Run cannot name an ordinary branch and this case cannot be written
+    with one. That property is also why the bug below stayed hidden: in
+    the product the work branch always started with `drydock/`, which
+    `_default_branch` skips by name.
+    """
+
+    repo: str
+    branch: str
+    id: str = "20260101-000001"
+    task: str = "make the thing work"
+    anchor: str = ""
+    plan: object = None
+
+
+def _delivering(where, branch: str) -> _Delivering:
+    return _Delivering(
+        repo=str(where), branch=branch, anchor=_git(where, "rev-parse", "HEAD")
+    )
+
+
+class TestABranchThisProgramDidNotName:
+    @pytest.fixture
+    def on_an_ordinary_branch(self, project):
+        """Work committed on `fix/a-thing`, with that branch checked out."""
+        run = _delivering(project, "fix/a-thing")
+        _git(project, "checkout", "-b", run.branch)
+        (project / "fix.py").write_text("print('fixed')\n")
+        _git(project, "add", ".")
+        _git(project, "commit", "-m", "fix the thing")
+        return project, run
+
+    def test_the_target_is_never_the_branch_itself(self, on_an_ordinary_branch):
+        project, run = on_an_ordinary_branch
+        assert deliver._default_branch(Repo(project), run) == "main"
+
+    def test_the_work_is_waiting_and_not_accepted(self, on_an_ordinary_branch):
+        _, run = on_an_ordinary_branch
+        where = deliver.standing(run)
+        assert where.state == "waiting"
+        assert where.onto == "main"
+        assert "not on main yet" in where.why
+
+    def test_accepting_plans_a_real_merge(self, on_an_ordinary_branch):
+        _, run = on_an_ordinary_branch
+        plan = deliver.accepting(run)
+        assert plan.ok, plan.why
+        assert plan.onto == "main"
+        assert plan.branch == "fix/a-thing"
+        assert any("fix the thing" in line for line in plan.commits)
+        assert plan.files == ["fix.py"]
+
+    def test_discarding_says_what_it_destroys_and_what_it_does_not(
+        self, on_an_ordinary_branch
+    ):
+        _, run = on_an_ordinary_branch
+        plan = deliver.discarding(run)
+        assert plan.ok, plan.why
+        assert plan.destroys is True
+        assert "main is untouched" in plan.why
+
+    def test_accepting_puts_it_on_main_and_leaves_main_s_history_alone(
+        self, on_an_ordinary_branch
+    ):
+        project, run = on_an_ordinary_branch
+        before = _git(project, "rev-parse", "main")
+        done, why = deliver.accept(run)
+        assert done, why
+        assert "fix.py" in _git(project, "ls-tree", "--name-only", "main")
+        # The first commit is still main's ancestor: nothing was rewritten.
+        assert before in _git(project, "rev-list", "main")
+        assert "fix/a-thing" in _branches(project)
+
+    def test_a_drydock_named_branch_still_resolves_the_same_way(self, project):
+        """The case that already worked, kept working."""
+        run = _a_run(project)
+        _work(project, run)
+        _git(project, "checkout", run.branch)
+        assert deliver._default_branch(Repo(project), run) == "main"
+        assert deliver.standing(run).state == "waiting"

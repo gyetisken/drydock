@@ -304,8 +304,23 @@ class Workspace:
         return self.sessions.get(key)
 
     def history(self, limit: int = 25) -> list[Run]:
+        """The most recent runs, newest first.
+
+        `_every_record` already orders them, oldest first, by when they
+        were written. Re-sorting its result with `sorted(..., reverse=
+        True)` sorted `Path` objects, which compare as whole strings -
+        so records were ordered by which directory they were in and not
+        by when they happened. Records live in two places, the checkout's
+        own `runs/` and the one under DRYDOCK_HOME, and
+        `/Users/x/Documents/...` sorts above `/Users/x/.drydock/...`
+        because `D` is above `.`. Measured: 488 records from the old
+        place came first, the 10 real ones last, and `limit=400` cut
+        before reaching any of them. The office listed 400 runs and not
+        one from the past three days, including the run somebody had
+        just finished and come to accept.
+        """
         runs = []
-        for path in sorted(_every_record(), reverse=True)[:limit]:
+        for path in list(reversed(_every_record()))[:limit]:
             try:
                 runs.append(Run.model_validate_json(path.read_text()))
             except Exception as exc:  # noqa: BLE001

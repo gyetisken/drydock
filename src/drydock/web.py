@@ -998,6 +998,13 @@ def one_run(run_id: str) -> dict:
                 # the board of a finished run shows the count it reached
                 # rather than the one it started from.
                 "tests_run": r.tests_run,
+                # The evidence ledger itself, line by line. The office used
+                # to carry only the tally - "10 check passed, 3 not
+                # verified" - which is the half of it that cannot be acted
+                # on. Which three, and on whose word, is the whole point of
+                # keeping the ledger, and the command line printed it while
+                # the office did not.
+                "evidence": list(r.evidence or []),
             }
             for r in run.results
         ],

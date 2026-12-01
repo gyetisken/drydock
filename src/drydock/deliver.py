@@ -116,17 +116,29 @@ def _default_branch(repo: Repo, run=None) -> str:
     never accepted onto another run, which is what the first version of
     this did when a checkout's HEAD happened to be an earlier run.
 
+    The run's own branch is never the answer, whatever it is called.
+    Branches this program made are skipped by name, which was enough
+    while every run worked on `drydock/<id>`. A branch named anything
+    else - a person's own, or one this program is asked to deliver as a
+    fixture - is checked out while the work sits on it, so
+    `_checked_out` offered it as the target and `onto` came back equal
+    to `branch`. `standing` then read that as the work being home and
+    said `accepted`, which is the one thing the top of this file says
+    it must never say.
+
     Empty when there is no ordinary branch here at all. That is a
     refusal, not a default: picking one, or making `main`, would be this
     program deciding where somebody's work goes.
     """
+    branch = getattr(run, "branch", "") if run else ""
+
     tried = []
     code, said = repo._git("symbolic-ref --quiet --short refs/remotes/origin/HEAD")
     if code == 0 and said.strip():
         tried.append(said.strip().split("/", 1)[-1])
     tried.append(_checked_out(repo))
 
-    ordinary = _ordinary_branches(repo)
+    ordinary = [name for name in _ordinary_branches(repo) if name != branch]
     anchor = getattr(run, "anchor", "") if run else ""
     if anchor and ordinary:
         code, said = repo._git(f"branch --format=%(refname:short) --contains {anchor}")
@@ -135,9 +147,8 @@ def _default_branch(repo: Repo, run=None) -> str:
             tried += [name for name in ordinary if name in holding]
 
     for name in tried:
-        if name and not name.startswith(MINE):
+        if name and name != branch and not name.startswith(MINE):
             return name
-    branch = getattr(run, "branch", "") if run else ""
     return _nearest(repo, branch, ordinary) if branch else ""
 
 
