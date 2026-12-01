@@ -577,10 +577,40 @@ def _cmd_run(args) -> int:
     return 0
 
 
+def _watch_parent(pid: int) -> None:
+    """End this process when the one that started it goes.
+
+    The desktop bundle starts the office as a child and stops it on
+    quit, which works when it is quit. It does not work when it is force
+    quit or crashes: `applicationWillTerminate` never runs and the
+    server is left behind, holding its port, with no window in front of
+    it. Measured by killing the app with a signal it cannot handle - one
+    orphan every time.
+
+    So the child watches too. Signal 0 asks whether a process exists
+    without sending anything.
+    """
+    import os
+    import threading
+    import time
+
+    def wait() -> None:
+        while True:
+            time.sleep(1)
+            try:
+                os.kill(pid, 0)
+            except (OSError, ProcessLookupError):
+                os._exit(0)
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def _cmd_app(args) -> int:
     """Open the application."""
     import uvicorn
 
+    if getattr(args, "quit_with", 0):
+        _watch_parent(args.quit_with)
     print(f"drydock at http://127.0.0.1:{args.port}")
     uvicorn.run(
         "drydock.web:app", host="127.0.0.1", port=args.port, log_level="warning"
@@ -600,6 +630,14 @@ def _cmd_doctor(args) -> int:
     print("\nwhat drydock needs from this machine\n")
     print(doctor.report(checks))
     return 0 if doctor.ready(checks) else 1
+
+
+def _cmd_setup(args) -> int:
+    """First-time setup. The same questions `doctor` asks, with somebody
+    in front of them and an offer to start the logins."""
+    from . import setup
+
+    return setup.walk()
 
 
 def _cmd_show(args) -> int:
@@ -841,6 +879,13 @@ def main() -> None:
 
     t = sub.add_parser("app", help="open the application")
     t.add_argument("--port", type=int, default=8400)
+    t.add_argument(
+        "--quit-with",
+        type=int,
+        default=0,
+        metavar="PID",
+        help="end when this process does, for a wrapper that may be force quit",
+    )
     t.set_defaults(func=_cmd_app)
 
     c = sub.add_parser(
@@ -872,7 +917,23 @@ def main() -> None:
     k = sub.add_parser("doctor", help="check this machine can run drydock")
     k.set_defaults(func=_cmd_doctor)
 
+    u = sub.add_parser("setup", help="first-time setup, step by step")
+    u.set_defaults(func=_cmd_setup)
+
     args = parser.parse_args()
+
+    # Somebody who has never run setup is told it exists, once, before
+    # whatever they typed. Not a redirect: the command still runs, and
+    # `doctor` and `setup` themselves are left alone.
+    if getattr(args, "command", "") not in ("setup", "doctor"):
+        from . import setup as _setup
+
+        if _setup.wanted():
+            print(
+                "\nFirst time here? `drydock setup` walks through what this "
+                "machine needs.\n"
+            )
+
     if hasattr(args, "model"):
         from .settings import Settings
 

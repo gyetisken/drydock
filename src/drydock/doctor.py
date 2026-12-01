@@ -237,7 +237,35 @@ def sandbox() -> Check:
             "sandbox-exec is not on PATH, so the boundary cannot be proven",
             "it ships with macOS; a PATH that hides /usr/bin is the usual cause",
         )
-    return Check("Filesystem boundary", OK, "macOS seatbelt, proven before each run")
+    # Proven here rather than assumed from the binary being present,
+    # because the thing worth knowing is whether this *process* can hold
+    # a boundary - and that is not the same question in every context a
+    # person might start drydock from. A desktop bundle launched through
+    # LaunchServices is the case this was added for: an App-Sandboxed
+    # application cannot run `sandbox-exec` at all, and a boundary lost
+    # that way would be lost silently.
+    import tempfile
+
+    from . import boundary
+
+    try:
+        with tempfile.TemporaryDirectory() as where:
+            held = boundary.proof(Path(where))
+    except Exception as exc:  # noqa: BLE001
+        return Check(
+            "Filesystem boundary",
+            FAIL,
+            f"could not be proven here: {exc}",
+            "run `drydock doctor` from a terminal to compare",
+        )
+    if held.ok:
+        return Check("Filesystem boundary", OK, f"proven just now - {held.how}")
+    return Check(
+        "Filesystem boundary",
+        FAIL,
+        f"not proven: {held.say()}",
+        "drydock will not start a worker where the boundary is measurably absent",
+    )
 
 
 def github() -> Check:

@@ -2261,7 +2261,91 @@ async function reattach() {
   return true;
 }
 
+/* ---------- first-time setup ---------- */
+
+// The same checks `drydock doctor` runs, drawn rather than printed, and
+// read from the same function - so the two front doors cannot disagree
+// about whether this machine is ready.
+//
+// Neither login happens in this page. Claude Code has a browser login of
+// its own and `gh` has a device flow of its own; both are official, both
+// put the credential in their own store, and the most this screen does is
+// open a Terminal on the right command and then ask the checks again.
+// There is no drydock login and nowhere here for a token to go.
+
+const MARK_SETUP = { ok: "ok", warn: "note", fail: "needs doing" };
+
+async function firstRun() {
+  const s = await (await fetch("/api/setup")).json();
+  if (!s.needed) return false;
+  drawFirstRun(s);
+  $("firstrun").style.display = "flex";
+  return true;
+}
+
+function drawFirstRun(s) {
+  $("firstrun-checks").innerHTML = s.checks.map(c => `
+    <div class="firstrun__row ${c.state}">
+      <span class="firstrun__mark">${MARK_SETUP[c.state] || c.state}</span>
+      <span>
+        <span class="firstrun__name">${esc(c.name)}</span>
+        <div class="firstrun__said">${esc(c.said)}</div>
+        ${c.fix && c.state !== "ok"
+          ? `<div class="firstrun__fix"><code>${esc(c.fix)}</code></div>` : ""}
+      </span>
+    </div>`).join("");
+
+  const need = (name, state) =>
+    s.checks.some(c => c.name === name && c.state === state);
+
+  const buttons = [];
+  if (need("Claude sign-in", "fail")) {
+    buttons.push(`<button class="btn" data-login="claude">Sign in to Claude Code</button>`);
+  }
+  if (!s.checks.some(c => c.name === "GitHub CLI" && c.state === "ok")) {
+    buttons.push(`<button class="btn small ghost" data-login="github">Connect GitHub (optional)</button>`);
+  }
+  if (s.ready) {
+    buttons.push(`<button class="btn" id="firstrun-done">Start using drydock</button>`);
+  }
+  $("firstrun-actions").innerHTML = buttons.join("");
+
+  $("firstrun-actions").querySelectorAll("[data-login]").forEach(b => {
+    b.onclick = async () => {
+      const which = b.dataset.login;
+      b.disabled = true;
+      const out = await (await fetch("/api/setup/login/" + which, { method: "POST" })).json();
+      b.disabled = false;
+      if (!out.ok) { fail(out.reason); return; }
+      // The login is happening in a terminal window now. Nothing here can
+      // watch it, so the honest move is to wait to be told.
+      b.textContent = "waiting — press “check again” when you are done";
+    };
+  });
+
+  const done = $("firstrun-done");
+  if (done) {
+    done.onclick = async () => {
+      const out = await (await fetch("/api/setup/finish", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: S.project || "" }),
+      })).json();
+      if (!out.ok) { drawFirstRun(out); return; }
+      $("firstrun").style.display = "none";
+      refresh();
+    };
+  }
+}
+
+$("firstrun-again").onclick = async () =>
+  drawFirstRun(await (await fetch("/api/setup")).json());
+
+// Skipping is allowed and is not recorded as finished: the screen comes
+// back next time, because the machine is still not ready.
+$("firstrun-skip").onclick = () => { $("firstrun").style.display = "none"; };
+
 Palette.wire();
+firstRun();
 refresh().then(async () => {
   if (await reattach()) return;
 });

@@ -6,6 +6,7 @@ watched. Everything else is an endpoint those two call.
 """
 
 import queue
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
@@ -56,7 +57,28 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>drydock</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css"></head>
-<body><div class="app">
+<body>
+
+<!-- First-time setup. Sits over everything until this machine is ready,
+     because every other screen in here assumes a Claude Code that can be
+     started, and failing at the first job with a sentence about PATH is
+     the worst place to learn that. Hidden by default: the script shows
+     it only when `/api/setup` says it is needed. -->
+<div id="firstrun" class="firstrun" style="display:none">
+  <div class="firstrun__card">
+    <h1>Set up drydock</h1>
+    <p class="firstrun__lede">drydock drives the Claude Code you are already
+      signed in to. It has no login of its own and never sees your token.</p>
+    <div id="firstrun-checks" class="firstrun__checks"></div>
+    <div id="firstrun-actions" class="firstrun__actions"></div>
+    <p class="firstrun__foot">
+      <button class="linky" id="firstrun-again">check again</button>
+      <button class="linky" id="firstrun-skip">skip for now</button>
+    </p>
+  </div>
+</div>
+
+<div class="app">
 
   <aside>
     <div class="brand">
@@ -487,6 +509,74 @@ def _engines() -> list[dict]:
             "why": "Claude Code is not installed on this machine",
         },
     ]
+
+
+class Finished(BaseModel):
+    project: str = ""
+
+
+@app.get("/api/setup")
+def setup_state() -> dict:
+    """What first-time setup has left to do, as data.
+
+    The same checks the command line walks through. Both front doors
+    read this one function so they cannot disagree about whether this
+    machine is ready.
+    """
+    from . import setup
+
+    return setup.state()
+
+
+@app.post("/api/setup/finish")
+def setup_finish(body: Finished) -> dict:
+    """Record that somebody is through the setup screen.
+
+    It re-runs the checks rather than believing the screen: a page
+    cannot mark itself finished over a Claude that is not signed in.
+    """
+    from . import setup
+
+    return setup.finish(body.project)
+
+
+@app.post("/api/setup/login/{which}")
+def setup_login(which: str) -> dict:
+    """Start Claude Code's or GitHub's own login, in a terminal window.
+
+    Neither flow can happen inside this page, and neither should: they
+    are those programs' own browser and device logins, and the
+    credential ends up in their own stores. What this does is open
+    Terminal on the right command, because the alternative is somebody
+    reading a command out of a web page and typing it into another
+    window. drydock never sees what comes back - it asks the checks
+    again afterwards, like anybody else would.
+    """
+    import shutil
+    import subprocess
+
+    wanted = {"claude": ["claude"], "github": ["gh", "auth", "login"]}.get(which)
+    if not wanted:
+        return {"ok": False, "reason": f"no login called {which}"}
+    if not shutil.which(wanted[0]):
+        return {"ok": False, "reason": f"{wanted[0]} is not installed"}
+    if sys.platform != "darwin":
+        return {
+            "ok": False,
+            "reason": f"run this in a terminal: {' '.join(wanted)}",
+        }
+    # `open -a Terminal` with a command needs it as a script, not argv.
+    script = " ".join(wanted)
+    try:
+        subprocess.run(
+            ["osascript", "-e", f'tell application "Terminal" to do script "{script}"'],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "reason": f"could not open Terminal: {exc}"}
+    return {"ok": True, "started": script}
 
 
 @app.get("/api/state")

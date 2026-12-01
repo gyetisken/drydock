@@ -844,3 +844,27 @@ body.split .composer .cwrap { max-width:none }
 .understood .took-it { font-size:13px; margin-top:8px }
 .understood .assumed { margin:8px 0 0; padding-left:18px; font-size:12.5px }
 .understood .assumed li { margin:3px 0 }
+
+/* ---------- first-time setup ---------- */
+/* Over everything rather than a view, because it is the one screen that
+   is about the machine instead of about a job. */
+.firstrun { position:fixed; inset:0; z-index:60; display:flex; align-items:center;
+            justify-content:center; background:var(--bg); padding:24px; overflow:auto }
+.firstrun__card { width:min(560px,100%); }
+.firstrun__card h1 { margin:0 0 6px; font-size:22px }
+.firstrun__lede { margin:0 0 18px; color:var(--faint); font-size:13.5px; line-height:1.55 }
+.firstrun__checks { display:grid; gap:6px; margin-bottom:18px }
+.firstrun__row { display:grid; grid-template-columns:70px 1fr; gap:10px; align-items:start;
+                 padding:9px 10px; border:1px solid var(--line); border-radius:8px; font-size:13px }
+.firstrun__row.ok { opacity:.62 }
+.firstrun__row.fail { border-color:var(--bad) }
+.firstrun__mark { font-size:11.5px; letter-spacing:.04em; text-transform:uppercase }
+.firstrun__row.ok .firstrun__mark { color:var(--good) }
+.firstrun__row.fail .firstrun__mark { color:var(--bad) }
+.firstrun__row.warn .firstrun__mark { color:var(--faint) }
+.firstrun__name { font-weight:600 }
+.firstrun__said { color:var(--faint); margin-top:2px; line-height:1.5 }
+.firstrun__fix { margin-top:6px }
+.firstrun__fix code { user-select:all }
+.firstrun__actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px }
+.firstrun__foot { display:flex; gap:14px; font-size:12.5px; margin:0 }

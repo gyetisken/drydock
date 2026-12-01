@@ -54,6 +54,25 @@ class Settings:
     # takes the run down with a TypeError before a word of work is done.
     model: str = "opus"
 
+    # Whether somebody has been through first-time setup on this machine.
+    #
+    # Setup is a walk through what `doctor` checks, so running it twice
+    # is harmless - but showing it twice to somebody who has already
+    # finished it is the application failing to remember. The version is
+    # stored rather than a flag so that a release which adds a step can
+    # ask again for that step without asking again for all of them.
+    #
+    # Nothing secret is kept here, and nothing is kept that drydock
+    # could not read again in a second: no token, no account, no
+    # repository contents. The Claude and GitHub logins live in those
+    # programs' own stores and are asked for fresh every time.
+    setup_done: str = ""
+
+    # The project the office opens on, so launching it does not start on
+    # an empty screen. A path, nothing more; if it has gone, the office
+    # says so rather than failing.
+    last_project: str = ""
+
     @classmethod
     def load(cls) -> "Settings":
         path = _home() / "settings.json"
