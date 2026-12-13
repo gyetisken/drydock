@@ -19,6 +19,33 @@ import anthropic
 JUDGEMENT = "claude-opus-5"
 LOOKUP = "claude-haiku-4-5"
 
+# Which models accept `output_config.effort`.
+#
+# Effort is the calibrated version of what a prompt used to do by shouting.
+# Telling a model a task is IMPORTANT is an uncalibrated signal; effort is the
+# same request through the front door, and it reaches the thinking budget
+# rather than the prose. This harness never shouted, so the gain is the other
+# direction: a cheap stage can now ask for *less* than the default.
+#
+# Omitting the parameter means `high`. That is right for work that turns into
+# a commit and wrong for a stage that greps a file listing.
+#
+# Haiku 4.5 rejects the parameter, so the set is explicit rather than a guess.
+# Adding a model here without checking buys a 400 on every call it makes.
+EFFORT_MODELS = frozenset({"claude-opus-5", "claude-sonnet-5"})
+
+
+def effort_for(model: str, effort: str | None) -> dict:
+    """The effort parameter, when it is both asked for and accepted.
+
+    Separate from the loop so it can be tested: `run()` cannot be called
+    without reaching the API, and a rule that is only readable inside a
+    twenty-turn loop is a rule nobody checks.
+    """
+    if not effort or model not in EFFORT_MODELS:
+        return {}
+    return {"output_config": {"effort": effort}}
+
 # The picker in the interface offers the same three names a Claude subscription
 # offers, because that is what someone choosing between them already knows.
 # On the subscription engine those names go through verbatim; on the API they
@@ -164,6 +191,9 @@ class Agent:
     tools: list[Tool] = field(default_factory=list)
     max_turns: int = 20
     model: str = JUDGEMENT
+    # How hard to think. None leaves the model's default, which is `high`.
+    # Set it low on stages that read rather than decide; see EFFORT_MODELS.
+    effort: str | None = None
     budget: float = 0.0
     usage: Usage = field(default_factory=Usage)
     on_event: Callable[[str, str], None] | None = None
@@ -199,10 +229,13 @@ class Agent:
         )
         messages: list[dict] = [{"role": "user", "content": prompt + budget}]
 
+        extra = effort_for(self.model, self.effort)
+
         for turn in range(self.max_turns):
             message = client.messages.create(
                 model=self.model,
                 max_tokens=16000,
+                **extra,
                 # The system prompt and the tool list are identical on every
                 # turn of a loop that can run twenty times, and the transcript
                 # only grows at the end. Caching the prefix turns the repeated
